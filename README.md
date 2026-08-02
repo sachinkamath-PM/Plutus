@@ -19,6 +19,21 @@ The vault owner signs in with the vault passphrase. From **Privacy & data**, the
 
 These are shared-device application profiles stored inside the encrypted vault. They are not separate operating-system accounts or remote identities.
 
+## Google sign-in
+
+Plutus can use Google Identity Services to verify and link a Google account to a Plutus profile. Google identity does not replace the vault passphrase: the passphrase or recovery key is still required to decrypt financial records on the device. Plutus requests basic identity only and does not request Gmail, Drive or financial-data access.
+
+To enable it:
+
+1. In Google Cloud Console, create or select a project and configure the OAuth consent screen.
+2. Create an OAuth 2.0 Client ID with application type **Web application**.
+3. Add `http://localhost:4173` and `http://127.0.0.1:4173` under **Authorized JavaScript origins**.
+4. Do not create or paste a client secret into Plutus.
+5. In Plutus, open **Privacy & data → Google sign-in → Configure** and paste the client ID ending in `.apps.googleusercontent.com`.
+6. Link the desired Google account from the same card.
+
+For a hosted production version, add its HTTPS origin in Google Cloud and verify Google ID tokens on a trusted backend. The current local prototype deliberately does not allow Google identity alone to decrypt or grant access to a vault.
+
 ## Passphrase recovery
 
 New vaults generate a one-time-display recovery key. Existing vaults are upgraded after the next successful sign-in and will then show a recovery key. Store it offline and separate from the encrypted backup.
@@ -34,6 +49,18 @@ powershell -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
 The app opens at `http://localhost:4173`. Keep the small server window open while using it. Python 3 is required by the lightweight local launcher.
+
+## Run the evals
+
+The repository includes deterministic checks for financial totals, FY 2025–26 salaried tax calculations, retirement projections, decision comparisons, CSV parsing, profile permissions, encryption contracts and critical sign-in controls.
+
+With Node.js installed, open PowerShell in this folder and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\run-evals.ps1
+```
+
+You can also run `npm test`. The suite uses Node's built-in test runner and has no third-party dependencies. Add a regression case whenever a calculation rule or security-sensitive workflow changes.
 
 ## Expense CSV format
 

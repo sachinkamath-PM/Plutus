@@ -1,0 +1,14 @@
+# Never commit Plutus vault exports or recovery material
+plutus-backup-*.json
+plutus-locked-backup-*.json
+plutus-recovery-key*.txt
+
+# Local secrets and developer files
+.env
+.env.*
+*.log
+node_modules/
+coverage/
+test-results/
+Thumbs.db
+.DS_Store

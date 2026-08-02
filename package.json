@@ -1,0 +1,9 @@
+{
+  "name": "plutus-family-finance",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "evals": "node --test tests/*.test.js"
+  }
+}
