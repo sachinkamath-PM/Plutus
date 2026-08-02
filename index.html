@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f5f5f7" />
+  <title>Plutus — Your family wealth, in one place</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="stylesheet" href="styles.css?v=6" />
+</head>
+<body>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <section id="lock-screen" class="lock-screen">
+    <div class="lock-card">
+      <div class="brand-mark" aria-hidden="true">P</div>
+      <p class="eyebrow">PLUTUS · PRIVATE FAMILY FINANCE</p>
+      <h1 id="lock-title">Create your encrypted vault</h1>
+      <p id="lock-copy" class="muted">Your records are encrypted on this device. Your passphrase never leaves it.</p>
+      <form id="unlock-form">
+        <label for="passphrase">Vault passphrase</label>
+        <div class="password-wrap">
+          <input id="passphrase" type="password" minlength="8" autocomplete="current-password" required placeholder="At least 8 characters" />
+          <button id="show-password" type="button" class="text-button">Show</button>
+        </div>
+        <button id="unlock-button" class="primary full" type="submit">Create private vault</button>
+      </form>
+      <button id="forgot-passphrase" type="button" class="link-button recovery-link hidden">Forgot your password?</button>
+      <button id="reset-device" type="button" class="reset-link hidden">Reset Plutus on this device</button>
+      <form id="recovery-form" class="hidden">
+        <label for="recovery-key">Recovery key</label>
+        <input id="recovery-key" autocomplete="off" spellcheck="false" required placeholder="PLUTUS-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" />
+        <label for="new-passphrase">New vault passphrase</label>
+        <input id="new-passphrase" type="password" minlength="8" autocomplete="new-password" required placeholder="At least 8 characters" />
+        <label for="confirm-passphrase">Confirm new passphrase</label>
+        <input id="confirm-passphrase" type="password" minlength="8" autocomplete="new-password" required placeholder="Repeat your new passphrase" />
+        <button class="primary full" type="submit">Recover and reset passphrase</button>
+        <button id="cancel-recovery" class="text-button" type="button">Back to sign in</button>
+      </form>
+      <p id="lock-error" class="error" role="alert"></p>
+      <p class="fine-print">Keep your recovery key offline and separate from your encrypted backup. Plutus cannot retrieve either secret for you.</p>
+    </div>
+  </section>
+
+  <div id="app" class="app hidden">
+    <aside class="sidebar">
+      <div class="brand" title="Plutus" aria-label="Plutus"><span class="brand-mark small">P</span></div>
+      <nav id="nav" aria-label="Main navigation">
+        <button class="nav-item active" data-view="dashboard" data-label="Overview" aria-label="Overview"><span><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg></span></button>
+        <button class="nav-item" data-view="investments" data-label="Investments" aria-label="Investments"><span><svg viewBox="0 0 24 24"><path d="M4 17l5-5 4 3 7-8"/><path d="M15 7h5v5"/></svg></span></button>
+        <button class="nav-item" data-view="expenses" data-label="Expenses" aria-label="Expenses"><span><svg viewBox="0 0 24 24"><path d="M4 7h16v12H4z"/><path d="M4 10h16M8 15h3"/></svg></span></button>
+        <button class="nav-item" data-view="taxes" data-label="Taxes" aria-label="Taxes"><span><svg viewBox="0 0 24 24"><path d="M6 3h12v18H6z"/><path d="M9 7h6M9 11h6M9 15h2M14 15h1"/></svg></span></button>
+        <button class="nav-item" data-view="family" data-label="Family" aria-label="Family"><span><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 19c0-3.2 2.7-5 6-5s6 1.8 6 5"/><circle cx="17" cy="9" r="2"/><path d="M16 14c2.8 0 5 1.5 5 4"/></svg></span></button>
+        <button class="nav-item" data-view="goals" data-label="Goals" aria-label="Goals"><span><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg></span></button>
+        <button class="nav-item" data-view="planner" data-label="Planner" aria-label="Planner"><span><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 12l5-3M12 7v5"/></svg></span></button>
+        <button class="nav-item" data-view="decisions" data-label="Decisions" aria-label="Decisions"><span><svg viewBox="0 0 24 24"><path d="M5 4v16M5 7h8l-2 3 2 3H5M5 14h12l-2 3 2 3H5"/></svg></span></button>
+        <button class="nav-item" data-view="assistant" data-label="Assistant" aria-label="Assistant"><span><svg viewBox="0 0 24 24"><path d="M12 3l1.6 5.4L19 10l-5.4 1.6L12 17l-1.6-5.4L5 10l5.4-1.6z"/><path d="M19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7z"/></svg></span></button>
+      </nav>
+      <div class="side-bottom">
+        <button class="nav-item" data-view="imports" data-label="Import centre" aria-label="Import centre"><span><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg></span></button>
+        <button class="nav-item" data-view="security" data-label="Privacy & data" aria-label="Privacy & data"><span><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 018 0v3M12 14v3"/></svg></span></button>
+        <div class="local-pill" title="Local encrypted vault"><span></span></div>
+      </div>
+    </aside>
+
+    <main>
+      <header class="topbar">
+        <div>
+          <p class="eyebrow" id="page-kicker">FAMILY OVERVIEW</p>
+          <h2 id="page-title">Good morning</h2>
+        </div>
+        <div class="header-actions">
+          <span id="save-status" class="save-status"><i></i><span>Saved</span></span>
+          <button id="quick-add" class="primary">＋ Add record</button>
+          <button id="lock-vault" class="icon-button" title="Lock vault" aria-label="Lock vault"><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 018 0v3"/></svg></button>
+          <button id="account-switcher" class="avatar" aria-label="Switch user" title="Switch user">P</button>
+        </div>
+      </header>
+      <div id="content" class="content"></div>
+    </main>
+  </div>
+
+  <dialog id="modal">
+    <form method="dialog" class="modal-shell">
+      <div class="modal-head"><div><p class="eyebrow" id="modal-kicker"></p><h3 id="modal-title"></h3></div><button class="icon-button" type="button" data-close-modal aria-label="Close">×</button></div>
+      <div id="modal-body"></div>
+    </form>
+  </dialog>
+
+  <script src="app.js?v=6"></script>
+</body>
+</html>

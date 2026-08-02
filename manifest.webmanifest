@@ -1,0 +1,9 @@
+{
+  "name": "Plutus Family Finance",
+  "short_name": "Plutus",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f5f4ef",
+  "theme_color": "#f5f5f7",
+  "description": "A private, local-first family finance workspace."
+}
