@@ -6,9 +6,19 @@
   <meta name="theme-color" content="#f5f5f7" />
   <title>Plutus — Your family wealth, in one place</title>
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="stylesheet" href="styles.css?v=9" />
 </head>
 <body>
+  <noscript>
+    <section class="lock-screen">
+      <div class="lock-card">
+        <div class="brand-mark" aria-hidden="true">P</div>
+        <p class="eyebrow">PLUTUS · PRIVATE FAMILY FINANCE</p>
+        <h1>JavaScript is required</h1>
+        <p class="muted">Plutus runs entirely in your browser so your encrypted vault stays on this device. Enable JavaScript and reload to continue.</p>
+      </div>
+    </section>
+  </noscript>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <section id="lock-screen" class="lock-screen">
@@ -93,7 +103,22 @@
     </form>
   </dialog>
 
+  <script>
+    function showLoadFailure() {
+      var lockScreen = document.getElementById("lock-screen");
+      var lockTitle = document.getElementById("lock-title");
+      var lockCopy = document.getElementById("lock-copy");
+      var lockError = document.getElementById("lock-error");
+      if (!lockScreen || !lockTitle || !lockCopy) return;
+      lockScreen.classList.remove("hidden");
+      lockTitle.textContent = "Plutus could not finish loading";
+      lockCopy.textContent = "Refresh the page. If this keeps happening, your encrypted vault is still safe on this device.";
+      if (lockError) lockError.textContent = "A required app file failed to load or start.";
+    }
+    window.addEventListener("error", showLoadFailure, true);
+    window.addEventListener("unhandledrejection", showLoadFailure);
+  </script>
   <script src="finance-core.js?v=1"></script>
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>

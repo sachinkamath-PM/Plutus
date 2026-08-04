@@ -14,7 +14,13 @@ const manifest=JSON.parse(read('manifest.webmanifest'));
 test('finance core loads before the application', () => assert.ok(html.indexOf('finance-core.js')<html.indexOf('app.js')));
 
 test('asset cache versions match the current release', () => {
-  assert.match(html,/styles\.css\?v=8/);assert.match(html,/finance-core\.js\?v=1/);assert.match(html,/app\.js\?v=9/);
+  assert.match(html,/styles\.css\?v=9/);assert.match(html,/finance-core\.js\?v=1/);assert.match(html,/app\.js\?v=10/);
+});
+
+test('startup fallback keeps the product from rendering blank', () => {
+  assert.match(html,/JavaScript is required/);
+  assert.match(html,/Plutus could not finish loading/);
+  assert.match(html,/unhandledrejection/);
 });
 
 test('sign-in exposes passphrase recovery', () => {
