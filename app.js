@@ -1,6 +1,5 @@
-const VAULT_KEY = 'plutus_vault_v1';
-const LEGACY_VAULT_KEY = 'kinledger_vault_v1';
-const GOOGLE_CLIENT_KEY = 'plutus_google_client_id';
+const VAULT_KEY = 'plutus_demo_vault_v1';
+const DEMO_SECRET_KEY = 'plutus_demo_device_key_v1';
 const {calculateTotals,taxCalculation,retirementProjection:projectRetirement,decisionResult:evaluateDecision,parseCsv,canEditRole,canEditRecordForUser} = PlutusCore;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -12,11 +11,6 @@ let currentView = 'dashboard';
 let toastTimer;
 let activeUserId = null;
 let saveQueue = Promise.resolve();
-let pendingRecoveryCode = null;
-let pendingGoogleIdentity = null;
-let googleScriptPromise = null;
-let googleInitializedFor = null;
-let googleLinkMode = false;
 
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
@@ -35,88 +29,13 @@ const money = (n, compact = false) => {
 const uid = () => crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
 const esc = (value) => String(value ?? '').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 
-function googleClientId(){return String(localStorage.getItem(GOOGLE_CLIENT_KEY)||'').trim();}
-function googleConfigured(){return /\.apps\.googleusercontent\.com$/.test(googleClientId());}
-function parseGoogleCredential(token){
-  const part=String(token||'').split('.')[1]; if(!part)throw new Error('Google did not return a valid identity token.');
-  const normalized=part.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(part.length/4)*4,'=');
-  const payload=JSON.parse(decodeURIComponent([...atob(normalized)].map(c=>`%${c.charCodeAt(0).toString(16).padStart(2,'0')}`).join('')));
-  if(payload.aud!==googleClientId()||!['accounts.google.com','https://accounts.google.com'].includes(payload.iss)||Number(payload.exp)*1000<Date.now()||!payload.sub||!payload.email_verified)throw new Error('Google identity validation failed.');
-  return {sub:payload.sub,email:payload.email||'',name:payload.name||payload.email||'Google user',picture:payload.picture||'',emailVerified:!!payload.email_verified,linkedAt:new Date().toISOString()};
-}
-function loadGoogleIdentityScript(){
-  if(window.google?.accounts?.id)return Promise.resolve(); if(googleScriptPromise)return googleScriptPromise;
-  googleScriptPromise=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.defer=true;script.onload=resolve;script.onerror=()=>reject(new Error('Google sign-in could not be loaded. Check your internet connection.'));document.head.appendChild(script);});
-  return googleScriptPromise;
-}
-async function initializeGoogleSignIn(targetId='google-signin-button'){
-  const target=$(`#${targetId}`),isLockTarget=targetId==='google-signin-button',setup=isLockTarget?$('#google-setup'):null,note=isLockTarget?$('#google-auth-note'):$('#google-link-note'); if(!target)return;
-  target.innerHTML='';
-  if(!googleConfigured()){setup?.classList.remove('hidden');if(note)note.textContent='Add a Google OAuth client ID once to enable sign-in on this device.';return;}
-  setup?.classList.add('hidden');
-  try{await loadGoogleIdentityScript();const clientId=googleClientId();if(googleInitializedFor!==clientId){google.accounts.id.initialize({client_id:clientId,callback:handleGoogleCredential,auto_select:false,cancel_on_tap_outside:true});googleInitializedFor=clientId;}google.accounts.id.renderButton(target,{type:'standard',theme:'outline',size:'large',shape:'pill',text:'continue_with',logo_alignment:'left',width:300});if(note)note.textContent='Google verifies your identity. Your passphrase still decrypts this device.';}catch(error){if(note)note.textContent=error.message;setup?.classList.remove('hidden');}
-}
-async function handleGoogleCredential(response){
-  try{const identity=parseGoogleCredential(response?.credential);if(googleLinkMode&&state){const user=currentUser(),alreadyLinked=state.users.find(x=>x.id!==user.id&&x.google?.sub===identity.sub);if(alreadyLinked)throw new Error('This Google account is already linked to another Plutus profile.');user.google=identity;googleLinkMode=false;$('#modal').close();await saveAndRender(`${identity.email||identity.name} linked`);return;}pendingGoogleIdentity=identity;$('#google-auth-note').textContent=`Verified as ${identity.email||identity.name}. Enter your vault passphrase to continue.`;$('#passphrase').focus();}catch(error){googleLinkMode=false;const note=$('#google-auth-note');if(note)note.textContent=error.message;notify(error.message);}
+function demoSecret(){
+  let secret=localStorage.getItem(DEMO_SECRET_KEY);
+  if(!secret){secret=bytesToB64(crypto.getRandomValues(new Uint8Array(32)));localStorage.setItem(DEMO_SECRET_KEY,secret);}
+  return secret;
 }
 
-function demoState() {
-  const a = uid(), m = uid(), c = uid();
-  const today = new Date();
-  const iso = (offset = 0) => new Date(today.getFullYear(), today.getMonth(), today.getDate() - offset).toISOString().slice(0, 10);
-  return {
-    version: 1,
-    members: [
-      { id: a, name: 'Aarav', role: 'Primary', income: 165000, color: '#0071e3' },
-      { id: m, name: 'Mira', role: 'Partner', income: 120000, color: '#ff9f0a' },
-      { id: c, name: 'Ishaan', role: 'Dependent', income: 0, color: '#af52de' }
-    ],
-    investments: [
-      { id: uid(), memberId: a, name: 'Index equity funds', type: 'Mutual funds', value: 2850000, cost: 2180000, monthly: 35000 },
-      { id: uid(), memberId: m, name: 'Employee provident fund', type: 'Retirement', value: 1780000, cost: 1520000, monthly: 18000 },
-      { id: uid(), memberId: a, name: 'Fixed deposits', type: 'Fixed income', value: 900000, cost: 850000, monthly: 0 },
-      { id: uid(), memberId: m, name: 'Direct equities', type: 'Stocks', value: 1220000, cost: 1080000, monthly: 12000 },
-      { id: uid(), memberId: c, name: 'Education fund', type: 'Goal fund', value: 650000, cost: 570000, monthly: 15000 }
-    ],
-    expenses: [
-      { id: uid(), memberId: a, description: 'Home rent', category: 'Housing', amount: 42000, date: iso(2), recurring: 'Monthly' },
-      { id: uid(), memberId: m, description: 'Groceries', category: 'Food', amount: 12500, date: iso(4), recurring: 'Monthly' },
-      { id: uid(), memberId: c, description: 'School fees', category: 'Education', amount: 18000, date: iso(6), recurring: 'Monthly' },
-      { id: uid(), memberId: a, description: 'Utilities', category: 'Utilities', amount: 6800, date: iso(8), recurring: 'Monthly' },
-      { id: uid(), memberId: m, description: 'Family dinner', category: 'Dining', amount: 3200, date: iso(1), recurring: 'One-time' },
-      { id: uid(), memberId: a, description: 'Health insurance', category: 'Insurance', amount: 4200, date: iso(12), recurring: 'Monthly' }
-    ],
-    goals: [
-      { id: uid(), name: 'Emergency reserve', type:'Emergency', target:600000, current:390000, targetDate:`${today.getFullYear()+1}-03-31`, monthly:20000, priority:'Essential', ownerId:a },
-      { id: uid(), name: 'Family retirement', type:'Retirement', target:45000000, current:4630000, targetDate:`${today.getFullYear()+20}-03-31`, monthly:53000, priority:'Essential', ownerId:a },
-      { id: uid(), name: 'Ishaan education', type:'Education', target:8000000, current:650000, targetDate:`${today.getFullYear()+12}-06-01`, monthly:15000, priority:'Important', ownerId:c }
-    ],
-    liabilities: [
-      { id:uid(), memberId:a, name:'Home loan', type:'Home loan', balance:3200000, rate:8.4, emi:31800, endDate:`${today.getFullYear()+14}-08-01` },
-      { id:uid(), memberId:m, name:'Credit card', type:'Credit card', balance:28400, rate:36, emi:28400, endDate:iso(0) }
-    ],
-    budgets: [{category:'Food',limit:25000},{category:'Dining',limit:10000},{category:'Transport',limit:12000}],
-    taxProfiles: {
-      [a]: {assessmentYear:'2026-27',ageGroup:'Under 60',salary:1980000,otherIncome:45000,basicDA:960000,hraReceived:360000,rentPaid:504000,metro:true,homeLoanInterest:0,deduction80C:150000,nps80CCD1B:50000,healthSelf:25000,healthParents:0,parentSenior:false,employerNps:0,otherDeductions:0,tds:210000,documents:{form16:true,ais:false,form26as:false,bankInterest:false,rentProof:true,deductions:true,capitalGains:true}},
-      [m]: {assessmentYear:'2026-27',ageGroup:'Under 60',salary:1440000,otherIncome:28000,basicDA:780000,hraReceived:300000,rentPaid:0,metro:true,homeLoanInterest:0,deduction80C:120000,nps80CCD1B:0,healthSelf:25000,healthParents:0,parentSenior:false,employerNps:0,otherDeductions:0,tds:115000,documents:{form16:true,ais:false,form26as:false,bankInterest:false,rentProof:false,deductions:true,capitalGains:true}}
-    },
-    reviewQueue: [
-      {id:uid(),date:iso(0),description:'UPI · SWIGGY',amount:780,category:'Dining',memberId:m,confidence:72,status:'Review'},
-      {id:uid(),date:iso(1),description:'ACH · MUTUAL FUND SIP',amount:35000,category:'Investment transfer',memberId:a,confidence:91,status:'Review'}
-    ],
-    connections: [
-      {id:'aa',name:'Account Aggregator',description:'Banks, deposits and supported investments',status:'Available',kind:'regulated'},
-      {id:'cas',name:'Mutual fund CAS',description:'CAMS and KFintech consolidated statements',status:'Import file',kind:'file'},
-      {id:'gmail',name:'Gmail statements',description:'Read-only fallback for supported statements',status:'Planned',kind:'oauth'}
-    ],
-    consents: [],
-    decisions: [],
-    planner: { currentAge: 38, retirementAge: 58, monthlyNeed: 120000, inflation: 6, returnRate: 10, retirementReturn: 7 },
-    settings: { currency: 'INR', familyName: 'Mehta family', demo: true, assistantMode:'Explain' },
-    users: [{ id: uid(), memberId: a, name: 'Aarav', role: 'Owner', pinHash: null, pinSalt: null }],
-    chat: []
-  };
-}
+const demoState = () => PlutusDemo.createState(uid);
 
 function bytesToB64(bytes) {
   let str = '';
@@ -126,8 +45,8 @@ function bytesToB64(bytes) {
 function b64ToBytes(str) {
   const raw = atob(str); return Uint8Array.from(raw, c => c.charCodeAt(0));
 }
-async function deriveKey(passphrase, salt) {
-  const material = await crypto.subtle.importKey('raw', enc.encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+async function deriveKey(deviceSecret, salt) {
+  const material = await crypto.subtle.importKey('raw', enc.encode(deviceSecret), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey({ name:'PBKDF2', salt, iterations:250000, hash:'SHA-256' }, material, { name:'AES-GCM', length:256 }, false, ['encrypt','decrypt']);
 }
 async function importMasterKey(bytes) {
@@ -144,12 +63,6 @@ async function unwrapMasterKey(secret, wrapper) {
   const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64ToBytes(wrapper.iv)},key,b64ToBytes(wrapper.wrappedKey));
   return new Uint8Array(raw);
 }
-function normalizeRecoveryCode(code) { return String(code||'').trim().toUpperCase(); }
-function makeRecoveryCode() {
-  const bytes=crypto.getRandomValues(new Uint8Array(16));
-  const hex=[...bytes].map(x=>x.toString(16).padStart(2,'0')).join('').toUpperCase();
-  return `PLUTUS-${hex.match(/.{1,4}/g).join('-')}`;
-}
 function setSaveStatus(text, mode = '') {
   const el = $('#save-status');
   if (!el) return;
@@ -165,7 +78,7 @@ function encryptState() {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const encrypted = await crypto.subtle.encrypt({ name:'AES-GCM', iv }, key, enc.encode(snapshot));
     const prior = JSON.parse(localStorage.getItem(VAULT_KEY) || '{}');
-    if(prior.version===2) localStorage.setItem(VAULT_KEY, JSON.stringify({...prior,dataIv:bytesToB64(iv),data:bytesToB64(new Uint8Array(encrypted)),updatedAt:new Date().toISOString()}));
+    if(prior.version>=2) localStorage.setItem(VAULT_KEY, JSON.stringify({...prior,dataIv:bytesToB64(iv),data:bytesToB64(new Uint8Array(encrypted)),updatedAt:new Date().toISOString()}));
     else localStorage.setItem(VAULT_KEY, JSON.stringify({version:1,salt:prior.salt,iv:bytesToB64(iv),data:bytesToB64(new Uint8Array(encrypted)),updatedAt:new Date().toISOString()}));
     setSaveStatus('Saved');
   }).catch(error => {
@@ -174,74 +87,38 @@ function encryptState() {
   });
   return saveQueue;
 }
-async function createVault(passphrase) {
+async function createVault(deviceSecret) {
   sessionMasterBytes=crypto.getRandomValues(new Uint8Array(32));
   sessionKey=await importMasterKey(sessionMasterBytes);
-  const recoveryCode=makeRecoveryCode();
-  const passphraseWrapper=await wrapMasterKey(passphrase,sessionMasterBytes);
-  const recoveryWrapper=await wrapMasterKey(normalizeRecoveryCode(recoveryCode),sessionMasterBytes);
   state = demoState();
-  localStorage.setItem(VAULT_KEY,JSON.stringify({version:2,passphrase:passphraseWrapper,recovery:recoveryWrapper}));
+  localStorage.setItem(VAULT_KEY,JSON.stringify({version:3,device:await wrapMasterKey(deviceSecret,sessionMasterBytes)}));
   await encryptState();
-  return recoveryCode;
 }
-async function openVault(passphrase) {
+async function openVault(deviceSecret) {
   const vault = JSON.parse(localStorage.getItem(VAULT_KEY));
-  if(vault.version===2) {
-    sessionMasterBytes=await unwrapMasterKey(passphrase,vault.passphrase);
+  if(vault.version>=3 && vault.device) {
+    sessionMasterBytes=await unwrapMasterKey(deviceSecret,vault.device);
     sessionKey=await importMasterKey(sessionMasterBytes);
     const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64ToBytes(vault.dataIv)},sessionKey,b64ToBytes(vault.data));
     state=JSON.parse(dec.decode(plain));
     if(ensureSchema()) await encryptState();
-    return null;
+    return;
   }
-  const key = await deriveKey(passphrase, b64ToBytes(vault.salt));
+  if(vault.version>=2) throw new Error('This obsolete demo vault format must be reset.');
+  const key = await deriveKey(deviceSecret, b64ToBytes(vault.salt));
   const plain = await crypto.subtle.decrypt({ name:'AES-GCM', iv:b64ToBytes(vault.iv) }, key, b64ToBytes(vault.data));
   state = JSON.parse(dec.decode(plain));
   ensureSchema();
   sessionMasterBytes=crypto.getRandomValues(new Uint8Array(32));
   sessionKey=await importMasterKey(sessionMasterBytes);
-  const recoveryCode=makeRecoveryCode();
-  localStorage.setItem(VAULT_KEY,JSON.stringify({version:2,passphrase:await wrapMasterKey(passphrase,sessionMasterBytes),recovery:await wrapMasterKey(normalizeRecoveryCode(recoveryCode),sessionMasterBytes)}));
+  localStorage.setItem(VAULT_KEY,JSON.stringify({version:3,device:await wrapMasterKey(deviceSecret,sessionMasterBytes)}));
   await encryptState();
-  return recoveryCode;
-}
-async function recoverVault(recoveryCode,newPassphrase) {
-  const vault=JSON.parse(localStorage.getItem(VAULT_KEY));
-  if(vault.version!==2||!vault.recovery) throw new Error('Recovery is unavailable for this vault.');
-  sessionMasterBytes=await unwrapMasterKey(normalizeRecoveryCode(recoveryCode),vault.recovery);
-  sessionKey=await importMasterKey(sessionMasterBytes);
-  const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64ToBytes(vault.dataIv)},sessionKey,b64ToBytes(vault.data));
-  state=JSON.parse(dec.decode(plain));
-  const nextRecoveryCode=makeRecoveryCode();
-  const nextVault={...vault,passphrase:await wrapMasterKey(newPassphrase,sessionMasterBytes),recovery:await wrapMasterKey(normalizeRecoveryCode(nextRecoveryCode),sessionMasterBytes),updatedAt:new Date().toISOString()};
-  localStorage.setItem(VAULT_KEY,JSON.stringify(nextVault));
-  if(ensureSchema()) await encryptState();
-  return nextRecoveryCode;
-}
-async function replaceRecoveryKey() {
-  const code=makeRecoveryCode(), vault=JSON.parse(localStorage.getItem(VAULT_KEY));
-  vault.recovery=await wrapMasterKey(normalizeRecoveryCode(code),sessionMasterBytes);
-  vault.updatedAt=new Date().toISOString();
-  localStorage.setItem(VAULT_KEY,JSON.stringify(vault));
-  return code;
-}
-async function verifyVaultPassphrase(passphrase) {
-  const vault=JSON.parse(localStorage.getItem(VAULT_KEY));
-  if(vault.version===2) {
-    const raw=await unwrapMasterKey(passphrase,vault.passphrase), key=await importMasterKey(raw);
-    await crypto.subtle.decrypt({name:'AES-GCM',iv:b64ToBytes(vault.dataIv)},key,b64ToBytes(vault.data));
-    return true;
-  }
-  const key=await deriveKey(passphrase,b64ToBytes(vault.salt));
-  await crypto.subtle.decrypt({name:'AES-GCM',iv:b64ToBytes(vault.iv)},key,b64ToBytes(vault.data));
-  return true;
 }
 
 function ensureUsers() {
   if (Array.isArray(state.users) && state.users.length) return false;
   const first = state.members[0];
-  state.users = [{ id:uid(), memberId:first?.id || null, name:first?.name || 'Vault owner', role:'Owner', pinHash:null, pinSalt:null }];
+  state.users = [{ id:uid(), memberId:first?.id || null, name:first?.name || 'Workspace owner', role:'Owner' }];
   return true;
 }
 function defaultTaxProfile(person={}) {
@@ -277,12 +154,6 @@ function updateSessionUI() {
     $('#quick-add').classList.toggle('hidden',!showQuick);
   }
 }
-async function hashPin(pin, salt) {
-  const material = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:120000,hash:'SHA-256'}, material, 256);
-  return bytesToB64(new Uint8Array(bits));
-}
-
 function notify(message) {
   const el = $('#toast'); el.textContent = message; el.classList.add('show');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
@@ -429,15 +300,12 @@ function answerQuestion(q) {
 
 function renderSecurity() {
   const vault=JSON.parse(localStorage.getItem(VAULT_KEY)||'{}');
-  const linked = new Set(state.users.map(x=>x.memberId));
-  const accounts = state.users.map(u=>{const m=member(u.memberId);return `<div class="account-row"><div class="account-identity"><div class="member-avatar" style="background:${m.color}">${esc((u.name||'U')[0])}</div><div><h4>${esc(u.name)}</h4><p>${esc(u.role)} access · ${u.pinHash?'PIN protected':'Vault passphrase'}${u.google?.email?` · Google ${esc(u.google.email)}`:''}</p></div></div>${isOwner()&&u.role!=='Owner'?`<button class="link-button" data-remove-login="${u.id}">Remove</button>`:'<span class="tag">'+(u.id===activeUserId?'Current':'Active')+'</span>'}</div>`}).join('');
-  const canAdd = isOwner() && state.members.some(m=>!linked.has(m.id));
+  const accounts = state.users.map(u=>{const m=member(u.memberId);return `<div class="account-row"><div class="account-identity"><div class="member-avatar" style="background:${m.color}">${esc((u.name||'U')[0])}</div><div><h4>${esc(u.name)}</h4><p>${esc(u.role)} demo profile</p></div></div><span class="tag">${u.id===activeUserId?'Current':'Available'}</span></div>`}).join('');
   $('#content').innerHTML=`<div class="page-intro"><div><h3>Your data stays under your control</h3><p>This MVP has no analytics, advertising, Gmail connection or cloud AI.</p></div></div>
-  <section class="card owner-only"><div class="card-head"><div><h3>Family logins</h3><p class="card-sub">Separate shared-device access for individual family members</p></div>${canAdd?'<button class="primary" data-add="login">＋ Add login</button>':''}</div><div class="permission-note">Owners control security. Partners can manage household records. Contributors manage only their own data. View-only, adviser and emergency profiles cannot make changes.</div><div class="account-list">${accounts}</div></section>
-  <section class="card google-account-card" style="margin-top:18px"><div class="card-head"><div><h3>Google sign-in</h3><p class="card-sub">Verify your identity without sharing financial records</p></div><span class="tag">${googleConfigured()?'Configured':'Setup needed'}</span></div><div class="google-account-row"><div class="google-account-identity"><span class="google-g">G</span><div><h4>${currentUser()?.google?.email?esc(currentUser().google.email):'No Google account linked'}</h4><p>${currentUser()?.google?'Google can identify this Plutus profile. The vault passphrase still decrypts your records.':'Configure an OAuth client ID, then link a Google account to this profile.'}</p></div></div><div class="row">${!googleConfigured()?'<button class="secondary" data-google-config>Configure</button>':currentUser()?.google?'<button class="secondary" data-google-unlink>Disconnect</button>':'<button class="primary" data-google-link>Link Google account</button>'}</div></div><div class="permission-note">Google receives the normal sign-in request and account identity scope only. Plutus does not send investments, expenses, taxes or vault contents to Google.</div></section>
+  <section class="card owner-only"><div class="card-head"><div><h3>Demo profiles</h3><p class="card-sub">Switch roles instantly while testing shared-family workflows</p></div></div><div class="permission-note">Profiles are available immediately in this browser. Owners control workspace settings. Partners can manage household records. Contributors manage only their own data.</div><div class="account-list">${accounts}</div></section>
   <section class="card consent-card" style="margin-top:18px"><div class="card-head"><div><h3>Consent centre</h3><p class="card-sub">Review every institution connection and what it may access</p></div><button class="secondary" data-go="imports">Manage connections</button></div>${state.consents.length?state.consents.map(c=>`<div class="security-row"><div><h4>${esc(c.provider)}</h4><p>${esc(c.scope)} · Expires ${esc(c.expires)}</p></div><span class="tag">${esc(c.status)}</span></div>`).join(''):'<div class="permission-note">No active data-sharing consents. Account Aggregator and statement imports remain disconnected until you explicitly connect them.</div>'}</section>
-  <section class="grid-2" style="margin-top:18px"><div class="card"><div class="card-head"><div><h3>Vault protection</h3><p class="card-sub">Security controls active on this device</p></div></div><div class="security-list"><div class="security-row"><div><h4>AES-GCM encryption</h4><p>All financial records are stored as one encrypted vault.</p></div><span class="tag">Active</span></div><div class="security-row"><div><h4>Key derivation</h4><p>PBKDF2-SHA256 with 250,000 iterations.</p></div><span class="tag">Active</span></div><div class="security-row"><div><h4>Network access</h4><p>Financial records remain local. Google is contacted only for identity when configured.</p></div><span class="tag">${googleConfigured()?'Identity only':'Offline'}</span></div><div class="security-row"><div><h4>Last saved</h4><p>${vault.updatedAt?new Date(vault.updatedAt).toLocaleString():'Not available'}</p></div></div></div></div>
-  <div class="card"><div class="card-head"><div><h3>${isOwner()?'Data controls':'Session controls'}</h3><p class="card-sub">${isOwner()?'Back up, recover or move the encrypted vault':'Control access on this shared device'}</p></div></div><div class="security-list">${isOwner()?`<div class="security-row"><div><h4>Recovery key</h4><p>Replace your offline key if it is lost or exposed.</p></div><button class="secondary" data-replace-recovery>Replace</button></div><div class="security-row"><div><h4>Encrypted backup</h4><p>Download a copy that still requires your passphrase or recovery key.</p></div><button class="secondary" data-export>Export</button></div><div class="security-row"><div><h4>Restore backup</h4><p>Replace this vault with a previously exported copy.</p></div><button class="secondary" data-import-vault>Import</button></div>`:''}<div class="security-row"><div><h4>Switch user</h4><p>Return to the profile chooser.</p></div><button class="secondary" data-switch-user>Switch</button></div><div class="security-row"><div><h4>Lock now</h4><p>Remove the decryption key from this session.</p></div><button class="secondary" data-lock>Lock</button></div>${isOwner()?`<div class="security-row"><div><h4>Delete vault</h4><p>Permanently remove local financial records.</p></div><button class="danger" data-delete-vault>Delete</button></div>`:''}</div></div></section><div class="callout" style="margin-top:18px">Shared-device PINs protect access inside Plutus after the encrypted vault has been opened. Keep the recovery key offline and separate from encrypted backups.</div>`;
+  <section class="grid-2" style="margin-top:18px"><div class="card"><div class="card-head"><div><h3>Local data protection</h3><p class="card-sub">Controls active in this browser</p></div></div><div class="security-list"><div class="security-row"><div><h4>AES-GCM encryption</h4><p>Financial records are stored as one encrypted local workspace.</p></div><span class="tag">Active</span></div><div class="security-row"><div><h4>Network access</h4><p>Financial records remain in this browser.</p></div><span class="tag">Local</span></div><div class="security-row"><div><h4>Last saved</h4><p>${vault.updatedAt?new Date(vault.updatedAt).toLocaleString():'Not available'}</p></div></div></div></div>
+  <div class="card"><div class="card-head"><div><h3>Demo controls</h3><p class="card-sub">Manage this browser's temporary workspace</p></div></div><div class="security-list"><div class="security-row"><div><h4>Switch profile</h4><p>Explore another available demo role.</p></div><button class="secondary" data-switch-user>Switch</button></div>${isOwner()?`<div class="security-row"><div><h4>Reset demo data</h4><p>Delete this browser's Plutus workspace and start fresh.</p></div><button class="danger" data-delete-vault>Reset</button></div>`:''}</div></div></section>`;
 }
 
 function drawDonut(canvas, values, colors) {
@@ -450,52 +318,28 @@ function drawDonut(canvas, values, colors) {
 function memberOptions(){const allowed=isOwner()?state.members:state.members.filter(m=>m.id===currentUser()?.memberId);return allowed.map(m=>`<option value="${m.id}">${esc(m.name)}</option>`).join('')}
 function openModal(type) {
   if (['investment','expense','liability','goal'].includes(type) && !canEdit()) return;
-  if (['member','login'].includes(type) && !isOwner()) return;
+  if (type==='member' && !isOwner()) return;
   const modal=$('#modal'), body=$('#modal-body');
   $('#modal-kicker').textContent='NEW RECORD';
   if(type==='investment') { $('#modal-title').textContent='Add an investment'; body.innerHTML=`<div class="form-grid"><div class="field wide"><label>Investment name</label><input id="f-name" required placeholder="e.g. Nifty 50 index fund"></div><div class="field"><label>Owner</label><select id="f-member">${memberOptions()}</select></div><div class="field"><label>Type</label><select id="f-type"><option>Mutual funds</option><option>Stocks</option><option>EPF</option><option>PPF</option><option>NPS</option><option>Fixed deposit</option><option>Bonds</option><option>SGB / Gold</option><option>Property</option><option>ESOP / RSU</option><option>Cash</option><option>Other</option></select></div><div class="field"><label>Current value</label><input id="f-value" type="number" min="0" required></div><div class="field"><label>Amount invested</label><input id="f-cost" type="number" min="0" required></div><div class="field"><label>Monthly contribution</label><input id="f-monthly" type="number" min="0" value="0"></div><div class="field"><label>Liquidity</label><select id="f-liquidity"><option>Anytime</option><option>Within a week</option><option>Locked / restricted</option><option>Illiquid</option></select></div><div class="field wide"><label>Tax treatment</label><select id="f-tax"><option>Taxable</option><option>Tax deferred</option><option>Tax exempt</option><option>Needs review</option></select></div></div><div class="modal-actions"><button class="ghost" type="button" data-close-modal>Cancel</button><button class="primary" type="button" data-save-investment>Save investment</button></div>`; }
   if(type==='expense') { $('#modal-title').textContent='Add an expense'; body.innerHTML=`<div class="form-grid"><div class="field wide"><label>Description</label><input id="f-description" required placeholder="e.g. Home internet"></div><div class="field"><label>Family member</label><select id="f-member">${memberOptions()}</select></div><div class="field"><label>Category</label><select id="f-category"><option>Housing</option><option>Food</option><option>Dining</option><option>Transport</option><option>Education</option><option>Healthcare</option><option>Insurance</option><option>Utilities</option><option>Entertainment</option><option>Other</option></select></div><div class="field"><label>Amount</label><input id="f-amount" type="number" min="0" required></div><div class="field"><label>Date</label><input id="f-date" type="date" value="${new Date().toISOString().slice(0,10)}" required></div><div class="field wide"><label>Frequency</label><select id="f-recurring"><option>One-time</option><option>Monthly</option></select></div></div><div class="modal-actions"><button class="ghost" type="button" data-close-modal>Cancel</button><button class="primary" type="button" data-save-expense>Save expense</button></div>`; }
   if(type==='member') { $('#modal-title').textContent='Add a family member'; body.innerHTML=`<div class="form-grid"><div class="field wide"><label>Name</label><input id="f-name" required></div><div class="field"><label>Role</label><select id="f-role"><option>Partner</option><option>Dependent</option><option>Parent</option><option>Other</option></select></div><div class="field"><label>Monthly income</label><input id="f-income" type="number" min="0" value="0"></div></div><div class="modal-actions"><button class="ghost" type="button" data-close-modal>Cancel</button><button class="primary" type="button" data-save-member>Save member</button></div>`; }
-  if(type==='login') { const linked=new Set(state.users.map(x=>x.memberId)); const available=state.members.filter(m=>!linked.has(m.id)); $('#modal-kicker').textContent='SHARED DEVICE'; $('#modal-title').textContent='Add a family login'; body.innerHTML=`<div class="permission-note">Each login is linked to one family member and protected with a local PIN. PINs are stored only as salted hashes inside the encrypted vault.</div><div class="form-grid"><div class="field wide"><label>Family member</label><select id="f-login-member">${available.map(m=>`<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></div><div class="field"><label>Access level</label><select id="f-login-role"><option>Partner</option><option>Contributor</option><option>View only</option><option>Financial adviser</option><option>Emergency access</option></select></div><div class="field"><label>4–8 digit PIN</label><input id="f-login-pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" minlength="4" maxlength="8" required placeholder="••••"></div></div><div class="modal-actions"><button class="ghost" type="button" data-close-modal>Cancel</button><button class="primary" type="button" data-save-login>Create login</button></div>`; }
   if(type==='liability'){ $('#modal-title').textContent='Add a liability'; body.innerHTML=`<div class="form-grid"><div class="field wide"><label>Name</label><input id="f-liability-name" required placeholder="e.g. Home loan"></div><div class="field"><label>Borrower</label><select id="f-member">${memberOptions()}</select></div><div class="field"><label>Type</label><select id="f-liability-type"><option>Home loan</option><option>Vehicle loan</option><option>Education loan</option><option>Personal loan</option><option>Credit card</option><option>Other</option></select></div><div class="field"><label>Outstanding balance</label><input id="f-liability-balance" type="number" min="0" required></div><div class="field"><label>Interest rate (%)</label><input id="f-liability-rate" type="number" min="0" step=".1" required></div><div class="field"><label>Monthly payment</label><input id="f-liability-emi" type="number" min="0" required></div><div class="field"><label>Expected end date</label><input id="f-liability-end" type="date"></div></div><div class="modal-actions"><button class="ghost" type="button" data-close-modal>Cancel</button><button class="primary" type="button" data-save-liability>Save liability</button></div>`; }
   if(type==='goal'){ $('#modal-title').textContent='Add a financial goal'; body.innerHTML=`<div class="form-grid"><div class="field wide"><label>Goal name</label><input id="f-goal-name" required placeholder="e.g. Education abroad"></div><div class="field"><label>Type</label><select id="f-goal-type"><option>Retirement</option><option>Education</option><option>Home</option><option>Emergency</option><option>Wedding</option><option>Travel</option><option>Parent care</option><option>Custom</option></select></div><div class="field"><label>Owner</label><select id="f-member">${memberOptions()}</select></div><div class="field"><label>Target amount</label><input id="f-goal-target" type="number" min="1" required></div><div class="field"><label>Already allocated</label><input id="f-goal-current" type="number" min="0" value="0"></div><div class="field"><label>Monthly contribution</label><input id="f-goal-monthly" type="number" min="0" value="0"></div><div class="field"><label>Target date</label><input id="f-goal-date" type="date" required></div><div class="field wide"><label>Priority</label><select id="f-goal-priority"><option>Essential</option><option>Important</option><option>Flexible</option></select></div></div><div class="modal-actions"><button class="ghost" type="button" data-close-modal>Cancel</button><button class="primary" type="button" data-save-goal>Save goal</button></div>`; }
+  $$('label', body).forEach((label, index) => {
+    const control = $('input, select, textarea', label.parentElement);
+    if (!control) return;
+    if (!control.id) control.id = `modal-field-${type}-${index}`;
+    label.htmlFor = control.id;
+  });
   modal.showModal();
-}
-
-function openGoogleConfig(){
-  const modal=$('#modal');$('#modal-kicker').textContent='GOOGLE IDENTITY';$('#modal-title').textContent='Configure Google sign-in';
-  $('#modal-body').innerHTML=`<div class="permission-note">Create a Web application OAuth client in Google Cloud and authorize <b>http://localhost:4173</b> and <b>http://127.0.0.1:4173</b> as JavaScript origins. A client ID is public configuration—not a client secret.</div><div class="field"><label for="f-google-client">OAuth client ID</label><input id="f-google-client" value="${esc(googleClientId())}" autocomplete="off" spellcheck="false" placeholder="123456789-abc.apps.googleusercontent.com"></div><p class="fine-print">Never paste a Google client secret into Plutus or GitHub.</p><div class="modal-actions"><button class="ghost" type="button" data-close-modal>Cancel</button><button class="primary" type="button" data-save-google-config>Save configuration</button></div>`;
-  if(!modal.open)modal.showModal();
-}
-async function openGoogleLink(){
-  if(!googleConfigured())return openGoogleConfig();
-  googleLinkMode=true;const modal=$('#modal');$('#modal-kicker').textContent='GOOGLE IDENTITY';$('#modal-title').textContent='Link your Google account';
-  $('#modal-body').innerHTML=`<div class="permission-note">Choose the Google account that should identify ${esc(currentUser()?.name||'this profile')}. This does not grant access to Gmail, Drive or financial data.</div><div id="google-link-button" class="google-link-button"></div><p id="google-link-note" class="google-auth-note">The encrypted vault will continue to require its passphrase.</p><div class="modal-actions"><button class="ghost" type="button" data-close-google-link>Cancel</button></div>`;
-  if(!modal.open)modal.showModal();await initializeGoogleSignIn('google-link-button');
 }
 
 function openAccountSwitcher() {
   const modal=$('#modal');
-  $('#modal-kicker').textContent='SHARED DEVICE'; $('#modal-title').textContent='Who is using Plutus?';
-  $('#modal-body').innerHTML=`<div class="permission-note">Switching profiles changes who can add or remove records. Lock the vault when you are finished using the device.</div><div class="account-list">${state.users.map(u=>{const m=member(u.memberId);return `<button class="account-choice" type="button" data-account-id="${u.id}"><span class="account-identity"><span class="member-avatar" style="background:${m.color}">${esc((u.name||'U')[0])}</span><span><h4>${esc(u.name)}</h4><p>${esc(u.role)} access${u.id===activeUserId?' · Current':''}</p></span></span></button>`}).join('')}</div>`;
+  $('#modal-kicker').textContent='DEMO PROFILES'; $('#modal-title').textContent='Choose a profile';
+  $('#modal-body').innerHTML=`<div class="permission-note">Switch instantly to explore how each demo role sees and manages family records.</div><div class="account-list">${state.users.map(u=>{const m=member(u.memberId);return `<button class="account-choice" type="button" data-account-id="${u.id}"><span class="account-identity"><span class="member-avatar" style="background:${m.color}">${esc((u.name||'U')[0])}</span><span><h4>${esc(u.name)}</h4><p>${esc(u.role)} access${u.id===activeUserId?' · Current':''}</p></span></span></button>`}).join('')}</div>`;
   if(!modal.open) modal.showModal();
-}
-
-function showPinPrompt(user) {
-  $('#modal-kicker').textContent='WELCOME BACK'; $('#modal-title').textContent=`Sign in as ${user.name}`;
-  $('#modal-body').innerHTML=`<div class="field"><label>PIN</label><input id="f-switch-pin" type="password" inputmode="numeric" maxlength="8" required placeholder="Enter your PIN"></div><p id="pin-error" class="error" role="alert"></p><div class="modal-actions"><button class="ghost" type="button" data-switch-back>Back</button><button class="primary" type="button" data-confirm-account="${user.id}">Sign in</button></div>`;
-  $('#f-switch-pin').focus();
-}
-function showOwnerPrompt(user) {
-  $('#modal-kicker').textContent='OWNER VERIFICATION'; $('#modal-title').textContent=`Return to ${user.name}`;
-  $('#modal-body').innerHTML=`<div class="permission-note">Owner access can manage every family record and security setting. Enter the vault passphrase to continue.</div><div class="field"><label>Vault passphrase</label><input id="f-owner-pass" type="password" required autocomplete="current-password" placeholder="Enter vault passphrase"></div><p id="pin-error" class="error" role="alert"></p><div class="modal-actions"><button class="ghost" type="button" data-switch-back>Back</button><button class="primary" type="button" data-confirm-owner="${user.id}">Continue</button></div>`;
-  $('#f-owner-pass').focus();
-}
-function showRecoveryCode(code, title='Save your recovery key') {
-  pendingRecoveryCode=code;
-  $('#modal-kicker').textContent='ACCOUNT RECOVERY'; $('#modal-title').textContent=title;
-  $('#modal-body').innerHTML=`<div class="permission-note">This is the only way to reset a forgotten vault passphrase. Store it in a password manager or print it, separate from your encrypted backup.</div><div class="recovery-code">${esc(code)}</div><div class="recovery-actions"><button class="secondary" type="button" data-copy-recovery>Copy key</button><button class="secondary" type="button" data-download-recovery>Download key</button></div><div class="modal-actions"><button class="primary" type="button" data-ack-recovery>I've saved it</button></div>`;
-  if(!$('#modal').open) $('#modal').showModal();
 }
 function showConnectionInfo(){ $('#modal-kicker').textContent='CONSENTED DATA';$('#modal-title').textContent='Account Aggregator connection';$('#modal-body').innerHTML=`<div class="permission-note">Production access requires an RBI-regulated Account Aggregator or certified FIU partner. Plutus will request only the accounts, purpose and duration you approve.</div><div class="security-list"><div class="security-row"><div><h4>Explicit purpose</h4><p>Family net worth and cash-flow analysis only.</p></div><span class="tag">Required</span></div><div class="security-row"><div><h4>Revocable consent</h4><p>Connections can be stopped from the consent centre.</p></div><span class="tag">Required</span></div><div class="security-row"><div><h4>No bank credentials</h4><p>Plutus never asks for internet-banking passwords.</p></div><span class="tag">Required</span></div></div><div class="modal-actions"><button class="primary" type="button" data-close-modal>Understood</button></div>`;$('#modal').showModal();}
 
@@ -503,25 +347,15 @@ async function saveAndRender(message) { await encryptState(); setView(currentVie
 function valid(ids) { const fields=ids.map(id=>$(`#${id}`)); fields.forEach(x=>x.reportValidity()); return fields.every(x=>x.checkValidity()); }
 
 document.addEventListener('click', async e => {
-  if(e.target.closest('[data-close-modal]')) { googleLinkMode=false;$('#modal').close(); return; }
-  if(e.target.closest('[data-close-google-link]')){googleLinkMode=false;$('#modal').close();return;}
-  if(e.target.closest('[data-google-config]')||e.target.closest('#google-setup'))return openGoogleConfig();
-  if(e.target.closest('[data-save-google-config]')){const input=$('#f-google-client'),clientId=input.value.trim();if(!/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(clientId)){input.setCustomValidity('Enter a Web application client ID ending in .apps.googleusercontent.com');input.reportValidity();return;}localStorage.setItem(GOOGLE_CLIENT_KEY,clientId);googleInitializedFor=null;$('#modal').close();await initializeGoogleSignIn();if(state)setView('security');return notify('Google sign-in configured on this device');}
-  if(e.target.closest('[data-google-link]'))return openGoogleLink();
-  if(e.target.closest('[data-google-unlink]')){if(!confirm('Disconnect this Google account from the current Plutus profile?'))return;delete currentUser().google;return saveAndRender('Google account disconnected');}
+  if(e.target.closest('[data-close-modal]')) { $('#modal').close(); return; }
   const go=e.target.closest('[data-go]'); if(go) return setView(go.dataset.go);
   const add=e.target.closest('[data-add]'); if(add) return openModal(add.dataset.add);
   if(e.target.closest('[data-save-investment]')) { if(!canEdit()||!valid(['f-name','f-value','f-cost']))return; const ownerId=$('#f-member').value;if(!canEditRecord(ownerId))return notify('You can add records only for your own profile'); state.investments.push({id:uid(),memberId:ownerId,name:$('#f-name').value.trim(),type:$('#f-type').value,value:+$('#f-value').value,cost:+$('#f-cost').value,monthly:+$('#f-monthly').value,liquidity:$('#f-liquidity').value,taxTreatment:$('#f-tax').value}); $('#modal').close(); return saveAndRender('Investment saved'); }
   if(e.target.closest('[data-save-expense]')) { if(!canEdit()||!valid(['f-description','f-amount','f-date']))return; const ownerId=$('#f-member').value;if(!canEditRecord(ownerId))return notify('You can add records only for your own profile'); state.expenses.push({id:uid(),memberId:ownerId,description:$('#f-description').value.trim(),category:$('#f-category').value,amount:+$('#f-amount').value,date:$('#f-date').value,recurring:$('#f-recurring').value}); $('#modal').close(); return saveAndRender('Expense saved'); }
   if(e.target.closest('[data-save-member]')) { if(!isOwner()||!valid(['f-name','f-income']))return; const colors=['#0071e3','#34c759','#ff9f0a','#af52de','#ff453a','#64d2ff']; state.members.push({id:uid(),name:$('#f-name').value.trim(),role:$('#f-role').value,income:+$('#f-income').value,color:colors[state.members.length%colors.length]}); $('#modal').close(); return saveAndRender('Family member saved'); }
-  if(e.target.closest('[data-save-login]')) { if(!isOwner()||!valid(['f-login-pin']))return; const memberId=$('#f-login-member').value, m=member(memberId), salt=crypto.getRandomValues(new Uint8Array(16)), pin=$('#f-login-pin').value; const pinHash=await hashPin(pin,salt); state.users.push({id:uid(),memberId,name:m.name,role:$('#f-login-role').value,pinHash,pinSalt:bytesToB64(salt)}); $('#modal').close(); return saveAndRender('Family login created'); }
   if(e.target.closest('[data-save-liability]')){if(!canEdit()||!valid(['f-liability-name','f-liability-balance','f-liability-rate','f-liability-emi']))return;const memberId=$('#f-member').value;if(!canEditRecord(memberId))return;state.liabilities.push({id:uid(),memberId,name:$('#f-liability-name').value.trim(),type:$('#f-liability-type').value,balance:+$('#f-liability-balance').value,rate:+$('#f-liability-rate').value,emi:+$('#f-liability-emi').value,endDate:$('#f-liability-end').value});$('#modal').close();return saveAndRender('Liability saved');}
   if(e.target.closest('[data-save-goal]')){if(!canEdit()||!valid(['f-goal-name','f-goal-target','f-goal-date']))return;const ownerId=$('#f-member').value;if(!canEditRecord(ownerId))return;state.goals.push({id:uid(),ownerId,name:$('#f-goal-name').value.trim(),type:$('#f-goal-type').value,target:+$('#f-goal-target').value,current:+$('#f-goal-current').value,monthly:+$('#f-goal-monthly').value,targetDate:$('#f-goal-date').value,priority:$('#f-goal-priority').value});$('#modal').close();return saveAndRender('Goal saved');}
-  const account=e.target.closest('[data-account-id]'); if(account) { const user=state.users.find(x=>x.id===account.dataset.accountId); if(!user)return; if(user.role==='Owner'&&!isOwner())return showOwnerPrompt(user); if(user.pinHash)return showPinPrompt(user); activeUserId=user.id; $('#modal').close(); setView('dashboard'); return notify(`Signed in as ${user.name}`); }
-  if(e.target.closest('[data-switch-back]')) return openAccountSwitcher();
-  const confirmAccount=e.target.closest('[data-confirm-account]'); if(confirmAccount) { const user=state.users.find(x=>x.id===confirmAccount.dataset.confirmAccount), pin=$('#f-switch-pin').value; if(!pin)return $('#f-switch-pin').reportValidity(); const check=await hashPin(pin,b64ToBytes(user.pinSalt)); if(check!==user.pinHash){$('#pin-error').textContent='That PIN is incorrect.';$('#f-switch-pin').value='';return;} activeUserId=user.id;$('#modal').close();setView('dashboard');return notify(`Signed in as ${user.name}`); }
-  const confirmOwner=e.target.closest('[data-confirm-owner]'); if(confirmOwner) { const user=state.users.find(x=>x.id===confirmOwner.dataset.confirmOwner), pass=$('#f-owner-pass').value; if(!pass)return $('#f-owner-pass').reportValidity(); try { await verifyVaultPassphrase(pass); activeUserId=user.id;$('#modal').close();setView('dashboard');return notify(`Signed in as ${user.name}`); } catch { $('#pin-error').textContent='The vault passphrase is incorrect.';$('#f-owner-pass').value='';return; } }
-  const remove=e.target.closest('[data-remove-login]'); if(remove&&isOwner()&&confirm('Remove this family login? Their financial records will not be deleted.')) { state.users=state.users.filter(x=>x.id!==remove.dataset.removeLogin); return saveAndRender('Family login removed'); }
+  const account=e.target.closest('[data-account-id]'); if(account) { const user=state.users.find(x=>x.id===account.dataset.accountId); if(!user)return; activeUserId=user.id; $('#modal').close(); setView('dashboard'); return notify(`Switched to ${user.name}`); }
   const di=e.target.closest('[data-delete-investment]'); if(di) { const record=state.investments.find(x=>x.id===di.dataset.deleteInvestment); if(!record||!canEditRecord(record.memberId))return; if(confirm('Delete this investment?')) { state.investments=state.investments.filter(x=>x.id!==di.dataset.deleteInvestment); return saveAndRender('Investment deleted'); } }
   const de=e.target.closest('[data-delete-expense]'); if(de) { const record=state.expenses.find(x=>x.id===de.dataset.deleteExpense); if(!record||!canEditRecord(record.memberId))return; if(confirm('Delete this expense?')) { state.expenses=state.expenses.filter(x=>x.id!==de.dataset.deleteExpense); return saveAndRender('Expense deleted'); } }
   const dl=e.target.closest('[data-delete-liability]');if(dl){const record=state.liabilities.find(x=>x.id===dl.dataset.deleteLiability);if(!record||!canEditRecord(record.memberId))return;if(confirm('Delete this liability?')){state.liabilities=state.liabilities.filter(x=>x.id!==dl.dataset.deleteLiability);return saveAndRender('Liability deleted');}}
@@ -532,19 +366,12 @@ document.addEventListener('click', async e => {
   const dismiss=e.target.closest('[data-dismiss-import]');if(dismiss){state.reviewQueue=state.reviewQueue.filter(x=>x.id!==dismiss.dataset.dismissImport);return saveAndRender('Import item dismissed');}
   const taxDocument=e.target.closest('[data-tax-document]');if(taxDocument){const memberId=state.settings.taxMemberId;if(!canEditRecord(memberId))return notify('This tax profile is view only');const p=state.taxProfiles[memberId];p.documents=p.documents||{};p.documents[taxDocument.dataset.taxDocument]=!p.documents[taxDocument.dataset.taxDocument];return saveAndRender('Filing checklist updated');}
   const q=e.target.closest('[data-question]'); if(q) sendQuestion(q.dataset.question);
-  if(e.target.closest('[data-export]')) exportVault();
-  if(e.target.closest('[data-import-vault]')) importVault();
   if(e.target.closest('[data-import-csv]')) importCsv();
   if(e.target.closest('[data-import-investments]')) importInvestmentCsv();
   if(e.target.closest('[data-connect-aa]')) showConnectionInfo();
   const assistantMode=e.target.closest('[data-assistant-mode]'); if(assistantMode){state.settings.assistantMode=assistantMode.dataset.assistantMode;await encryptState();return renderAssistant();}
   if(e.target.closest('[data-switch-user]')) openAccountSwitcher();
-  if(e.target.closest('[data-replace-recovery]')&&isOwner()) { const code=await replaceRecoveryKey(); showRecoveryCode(code,'New recovery key'); return; }
-  if(e.target.closest('[data-copy-recovery]')&&pendingRecoveryCode) { await navigator.clipboard.writeText(pendingRecoveryCode); notify('Recovery key copied'); return; }
-  if(e.target.closest('[data-download-recovery]')&&pendingRecoveryCode) { download('plutus-recovery-key.txt',`Plutus recovery key\n\n${pendingRecoveryCode}\n\nStore this key offline and separate from your encrypted backup.\n`,'text/plain'); notify('Recovery key downloaded'); return; }
-  if(e.target.closest('[data-ack-recovery]')) { pendingRecoveryCode=null; $('#modal').close(); return; }
-  if(e.target.closest('[data-lock]')) lockVault();
-  if(e.target.closest('[data-delete-vault]')&&confirm('Permanently delete this encrypted vault from this browser? This cannot be undone.')) { localStorage.removeItem(VAULT_KEY);localStorage.removeItem(LEGACY_VAULT_KEY);location.reload(); }
+  if(e.target.closest('[data-delete-vault]')&&confirm('Reset this browser\'s Plutus demo data and start fresh?')) { localStorage.removeItem(VAULT_KEY);localStorage.removeItem(DEMO_SECRET_KEY);location.reload(); }
 });
 document.addEventListener('input', async e=>{
   if(e.target.dataset.plan) { state.planner[e.target.dataset.plan]=+e.target.value; await encryptState(); renderPlanner(); }
@@ -559,57 +386,31 @@ document.addEventListener('submit', e=>{
 });
 function sendQuestion(text) { if(!text.trim())return; state.chat.push({role:'user',text:text.trim()}); const a=answerQuestion(text); state.chat.push({role:'bot',...a}); encryptState().then(renderAssistant); }
 
-function download(name, content, type='application/json') { const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([content],{type})); a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),500); }
-function exportVault() { download(`plutus-backup-${new Date().toISOString().slice(0,10)}.json`, localStorage.getItem(VAULT_KEY)); notify('Encrypted backup downloaded'); }
-function importVault() { const input=document.createElement('input'); input.type='file'; input.accept='.json'; input.onchange=async()=>{try{const obj=JSON.parse(await input.files[0].text());const validV1=obj.salt&&obj.iv&&obj.data,validV2=obj.version===2&&obj.dataIv&&obj.data&&obj.passphrase&&obj.recovery;if(!validV1&&!validV2)throw Error();if(confirm('Replace the current vault with this encrypted backup?')){localStorage.setItem(VAULT_KEY,JSON.stringify(obj));lockVault();}}catch{notify('That file is not a Plutus backup');}};input.click(); }
 function selectMember(memberName) {
   if(!isOwner()) return member(currentUser().memberId);
   return state.members.find(x=>x.name.toLowerCase()===String(memberName).toLowerCase())||state.members[0];
 }
 function importCsv() { if(!canEdit())return; const input=document.createElement('input'); input.type='file';input.accept='.csv';input.onchange=async()=>{const rows=parseCsv(await input.files[0].text());let added=0;for(const [date,description,amount,category,memberName,frequency] of rows.slice(1)){const mem=selectMember(memberName);if(date&&description&&!isNaN(+amount)){state.reviewQueue.push({id:uid(),memberId:mem.id,description,category:category||'Other',amount:Math.abs(+amount),date,recurring:frequency==='Monthly'?'Monthly':'One-time',confidence:100,status:'Review'});added++;}}await saveAndRender(`${added} expenses added to the review queue`);};input.click(); }
 function importInvestmentCsv(){if(!canEdit())return;const input=document.createElement('input');input.type='file';input.accept='.csv';input.onchange=async()=>{const rows=parseCsv(await input.files[0].text());let added=0;for(const [ownerName,name,type,value,cost,monthly] of rows.slice(1)){const mem=selectMember(ownerName);if(name&&!isNaN(+value)){state.investments.push({id:uid(),memberId:mem.id,name,type:type||'Other',value:+value,cost:+cost||+value,monthly:+monthly||0});added++;}}await saveAndRender(`${added} investments imported`);};input.click();}
-function updateRecoveryAvailability(){try{const exists=!!localStorage.getItem(VAULT_KEY);$('#forgot-passphrase').classList.toggle('hidden',!exists);$('#reset-device').classList.toggle('hidden',!exists);}catch{$('#forgot-passphrase').classList.add('hidden');$('#reset-device').classList.add('hidden');}}
-function showSignIn(){ $('#recovery-form').classList.add('hidden');$('#unlock-form').classList.remove('hidden');$('#google-auth-area').classList.remove('hidden');updateRecoveryAvailability();$('#lock-title').textContent=localStorage.getItem(VAULT_KEY)?'Unlock your family vault':'Create your encrypted vault';$('#lock-copy').textContent=localStorage.getItem(VAULT_KEY)?'Enter your passphrase. Decryption happens only on this device.':'Your records are encrypted on this device. Your passphrase never leaves it.';$('#lock-error').textContent='';initializeGoogleSignIn(); }
-async function applyPendingGoogleIdentity(){
-  const owner=state.users.find(x=>x.role==='Owner')||state.users[0];
-  if(!pendingGoogleIdentity){activeUserId=owner.id;return;}
-  const linked=state.users.find(x=>x.google?.sub===pendingGoogleIdentity.sub),anyLinked=state.users.some(x=>x.google?.sub);
-  if(linked)activeUserId=linked.id;
-  else if(!anyLinked){owner.google=pendingGoogleIdentity;activeUserId=owner.id;await encryptState();}
-  else throw new Error('This Google account is not linked to this Plutus vault.');
-  pendingGoogleIdentity=null;
-}
-async function lockVault(){await saveQueue.catch(()=>{});state=null;sessionKey=null;sessionMasterBytes=null;activeUserId=null;pendingGoogleIdentity=null;googleLinkMode=false;$('#app').classList.add('hidden');$('#lock-screen').classList.remove('hidden');$('#passphrase').value='';showSignIn();$('#unlock-button').textContent='Unlock vault';$('#passphrase').focus();}
-
+function showLoading(){ $('#app').classList.add('hidden');$('#lock-screen').classList.remove('hidden');$('#lock-title').textContent='Opening your demo workspace';$('#lock-copy').textContent="Plutus keeps this browser's demo records encrypted and opens them automatically.";$('#lock-error').textContent=''; }
 $('#nav').addEventListener('click',e=>{const item=e.target.closest('[data-view]');if(item)setView(item.dataset.view);});
 $('.side-bottom').addEventListener('click',e=>{const item=e.target.closest('[data-view]');if(item)setView(item.dataset.view);});
 $('#quick-add').addEventListener('click',()=>openModal(({expenses:'expense',family:'member',goals:'goal',investments:'investment'})[currentView]||'investment'));
-$('#lock-vault').addEventListener('click',lockVault);
 $('#account-switcher').addEventListener('click',openAccountSwitcher);
-$('#modal').addEventListener('click',e=>{if(e.target===$('#modal')){googleLinkMode=false;$('#modal').close();}});
-$('#modal').addEventListener('close',()=>{googleLinkMode=false;});
-$('#show-password').addEventListener('click',()=>{const i=$('#passphrase');i.type=i.type==='password'?'text':'password';$('#show-password').textContent=i.type==='password'?'Show':'Hide';});
-$('#forgot-passphrase').addEventListener('click',()=>{let vault={};try{vault=JSON.parse(localStorage.getItem(VAULT_KEY)||'{}');}catch{}if(vault.version!==2||!vault.recovery){$('#lock-error').textContent='This older vault does not have a recovery key yet. Sign in once with the current passphrase to upgrade it and receive a recovery key.';return;}$('#unlock-form').classList.add('hidden');$('#google-auth-area').classList.add('hidden');$('#forgot-passphrase').classList.add('hidden');$('#reset-device').classList.add('hidden');$('#recovery-form').classList.remove('hidden');$('#lock-title').textContent='Recover your vault';$('#lock-copy').textContent='Enter your offline recovery key and choose a new passphrase.';$('#lock-error').textContent='';$('#recovery-key').focus();});
-$('#reset-device').addEventListener('click',()=>{const confirmation=prompt('This permanently removes the local vault and starts over. An encrypted backup will download first. Type RESET to continue.');if(confirmation!=='RESET')return;const vault=localStorage.getItem(VAULT_KEY);if(vault)download(`plutus-locked-backup-${new Date().toISOString().slice(0,10)}.json`,vault);localStorage.removeItem(VAULT_KEY);localStorage.removeItem(LEGACY_VAULT_KEY);location.reload();});
-$('#cancel-recovery').addEventListener('click',showSignIn);
-$('#unlock-form').addEventListener('submit',async e=>{
-  e.preventDefault(); const pass=$('#passphrase').value, exists=!!localStorage.getItem(VAULT_KEY); $('#lock-error').textContent=''; $('#unlock-button').disabled=true; $('#unlock-button').textContent=exists?'Unlocking…':'Creating…';
-  try { if(!window.crypto?.subtle) throw new Error('Secure browser features are unavailable. Open the app through start.ps1.'); const recoveryCode=exists?await openVault(pass):await createVault(pass); ensureSchema(); await applyPendingGoogleIdentity(); $('#lock-screen').classList.add('hidden');$('#app').classList.remove('hidden');setView('dashboard');notify(exists?'Vault unlocked':'Private vault created with example data'); if(recoveryCode)showRecoveryCode(recoveryCode,exists?'Vault upgraded — save your recovery key':'Save your recovery key'); }
-  catch(err) { if(err.message?.includes('Google account')){state=null;sessionKey=null;sessionMasterBytes=null;}$('#lock-error').textContent=err.message?.includes('Google account')?err.message:(exists?'The passphrase is incorrect or the vault is damaged.':err.message); }
-  finally { $('#unlock-button').disabled=false; $('#unlock-button').textContent=exists?'Unlock vault':'Create private vault'; }
-});
-$('#recovery-form').addEventListener('submit',async e=>{
-  e.preventDefault(); const code=$('#recovery-key').value,newPass=$('#new-passphrase').value,confirmPass=$('#confirm-passphrase').value;$('#lock-error').textContent='';
-  if(newPass!==confirmPass){$('#lock-error').textContent='The new passphrases do not match.';return;}
-  const button=$('button[type="submit"]',$('#recovery-form'));button.disabled=true;button.textContent='Recovering…';
-  try{const nextCode=await recoverVault(code,newPass);activeUserId=(state.users.find(x=>x.role==='Owner')||state.users[0]).id;$('#recovery-form').reset();$('#lock-screen').classList.add('hidden');$('#app').classList.remove('hidden');setView('dashboard');notify('Passphrase reset successfully');showRecoveryCode(nextCode,'Save your new recovery key');}
-  catch{$('#lock-error').textContent='The recovery key is incorrect or the vault is damaged.';}
-  finally{button.disabled=false;button.textContent='Recover and reset passphrase';}
-});
+$('#modal').addEventListener('click',e=>{if(e.target===$('#modal'))$('#modal').close();});
+async function startDemo(){
+  showLoading();
+  try{
+    if(!window.crypto?.subtle)throw new Error('Secure browser features are unavailable.');
+    const secret=demoSecret(),exists=!!localStorage.getItem(VAULT_KEY);
+    if(exists)await openVault(secret);else await createVault(secret);
+    ensureSchema();
+    activeUserId=(state.users.find(x=>x.role==='Owner')||state.users[0]).id;
+    $('#lock-screen').classList.add('hidden');$('#app').classList.remove('hidden');setView('dashboard');
+    if(!exists)notify('Demo workspace ready');
+  }catch(error){$('#lock-error').textContent='Plutus could not open this demo workspace. Reset this site data and reload to start fresh.';console.error(error);}
+}
 
-if(!localStorage.getItem(VAULT_KEY) && localStorage.getItem(LEGACY_VAULT_KEY)) localStorage.setItem(VAULT_KEY, localStorage.getItem(LEGACY_VAULT_KEY));
-if(localStorage.getItem(VAULT_KEY)) { $('#lock-title').textContent='Unlock your family vault';$('#lock-copy').textContent='Enter your passphrase. Decryption happens only on this device.';$('#unlock-button').textContent='Unlock vault'; }
-updateRecoveryAvailability();
-initializeGoogleSignIn();
+startDemo();
 
 window.addEventListener('beforeunload',()=>{sessionKey=null;sessionMasterBytes=null;});
