@@ -114,5 +114,9 @@
     return user?.role==='Owner'||user?.role==='Partner'||(['Member','Contributor'].includes(user?.role)&&user?.memberId===memberId);
   }
 
-  return Object.freeze({calculateTotals,slabTax,taxCalculation,retirementProjection,decisionResult,parseCsv,canEditRole,canEditRecordForUser});
+  function formatFinancialResponse({recorded='Not available in the authorised vault.',calculated='No calculation was required.',assumptions='No additional assumptions.',guidance='Review the underlying records before making a decision.'}={}) {
+    return `Recorded facts\n${recorded}\n\nCalculated projection\n${calculated}\n\nAssumptions\n${assumptions}\n\nGeneral guidance\n${guidance}`;
+  }
+
+  return Object.freeze({calculateTotals,slabTax,taxCalculation,retirementProjection,decisionResult,parseCsv,canEditRole,canEditRecordForUser,formatFinancialResponse});
 }));
