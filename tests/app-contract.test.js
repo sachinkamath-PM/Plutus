@@ -9,12 +9,17 @@ const root=path.resolve(__dirname,'..');
 const read=name=>fs.readFileSync(path.join(root,name),'utf8');
 const html=read('index.html');
 const app=read('app.js');
+const demoState=read('demo-state.js');
 const manifest=JSON.parse(read('manifest.webmanifest'));
 
-test('finance core loads before the application', () => assert.ok(html.indexOf('finance-core.js')<html.indexOf('app.js')));
+test('demo data and finance core load before the application', () => {
+  assert.ok(html.indexOf('demo-state.js')<html.indexOf('app.js'));
+  assert.ok(html.indexOf('finance-core.js')<html.indexOf('app.js'));
+  assert.match(demoState,/createState\(uid\)/);
+});
 
 test('asset cache versions match the current release', () => {
-  assert.match(html,/styles\.css\?v=9/);assert.match(html,/finance-core\.js\?v=1/);assert.match(html,/app\.js\?v=10/);
+  assert.match(html,/styles\.css\?v=10/);assert.match(html,/demo-state\.js\?v=1/);assert.match(html,/finance-core\.js\?v=1/);assert.match(html,/app\.js\?v=12/);
 });
 
 test('startup fallback keeps the product from rendering blank', () => {
@@ -23,30 +28,62 @@ test('startup fallback keeps the product from rendering blank', () => {
   assert.match(html,/unhandledrejection/);
 });
 
-test('sign-in exposes passphrase recovery', () => {
-  assert.match(html,/id="forgot-passphrase"/);assert.match(html,/id="recovery-form"/);assert.match(app,/recoverVault/);
+test('demo opens directly without an identity or verification screen', () => {
+  assert.match(html,/Opening your demo workspace/);assert.doesNotMatch(html,/type="password"|Sign in|Create private vault|Google sign-in/);assert.match(app,/startDemo\(\)/);
+  assert.doesNotMatch(app,/Google sign-in|data-save-login|showPinPrompt|showOwnerPrompt|showRecoveryCode/);
 });
 
-test('dialogs expose close controls and clean up close state', () => {
-  assert.match(html,/data-close-modal aria-label="Close"/);assert.match(app,/addEventListener\('close'/);
+test('dialogs expose close controls and backdrop dismissal', () => {
+  assert.match(html,/data-close-modal aria-label="Close"/);assert.match(app,/e\.target===\$\('#modal'\)/);
 });
 
-test('vault deletion removes current and legacy vault keys', () => {
-  const handler=app.match(/\[data-delete-vault\][\s\S]{0,300}/)?.[0]||'';assert.match(handler,/removeItem\(VAULT_KEY\)/);assert.match(handler,/removeItem\(LEGACY_VAULT_KEY\)/);
+test('modal labels are programmatically associated with their controls', () => {
+  assert.match(app,/label\.htmlFor = control\.id/);
+  assert.match(app,/modal-field-\$\{type\}-\$\{index\}/);
+});
+
+test('demo reset removes the encrypted vault and device key', () => {
+  const handler=app.match(/\[data-delete-vault\][\s\S]{0,400}/)?.[0]||'';assert.match(handler,/removeItem\(VAULT_KEY\)/);assert.match(handler,/removeItem\(DEMO_SECRET_KEY\)/);
+});
+
+test('obsolete passphrase wrappers are no longer accepted', () => {
+  assert.doesNotMatch(app,/vault\.passphrase/);
+  assert.match(app,/obsolete demo vault format must be reset/);
 });
 
 test('financial records are encrypted before local persistence', () => {
   assert.match(app,/crypto\.subtle\.encrypt/);assert.doesNotMatch(app,/localStorage\.setItem\([^,]+,\s*JSON\.stringify\(state\)/);
 });
 
-test('Google setup rejects secrets and describes identity-only access', () => {
-  assert.match(app,/Never paste a Google client secret/);assert.match(app,/does not grant access to Gmail, Drive or financial data/);
+test('privacy controls describe local demo data without account setup', () => {
+  assert.match(app,/Profiles are available immediately in this browser/);assert.match(app,/Reset demo data/);
 });
 
 test('manifest uses the current Plutus theme', () => {
   assert.equal(manifest.short_name,'Plutus');assert.equal(manifest.background_color,'#f5f5f7');assert.equal(manifest.theme_color,'#f5f5f7');
 });
 
+test('document declares the Plutus favicon', () => {
+  assert.match(html,/<link rel="icon" href="favicon\.svg" type="image\/svg\+xml" \/>/);
+  assert.match(read('favicon.svg'),/plutus-blue/);
+});
+
 test('sample expense CSV follows the documented contract', () => assert.equal(read('sample-expenses.csv').split(/\r?\n/)[0],'date,description,amount,category,member,frequency'));
 
 test('sample investment CSV follows the documented contract', () => assert.equal(read('sample-investments.csv').split(/\r?\n/)[0],'owner,name,type,value,cost,monthly'));
+
+test('assistant mutations remain guarded and passwordless', () => {
+  assert.match(app,/data-cancel-proposal/);
+  assert.match(app,/data-apply-proposal/);
+  assert.match(app,/This demo profile has view-only access/);
+  assert.match(app,/if\(!owner\)return notify\('Add a family member/);
+  assert.match(app,/target<=0/);
+  assert.match(app,/No change occurs until Apply/);
+  assert.doesNotMatch(app,/Create your encrypted vault|Vault passphrase|Google sign-in/);
+});
+
+test('assistant refuses to create a zero-target emergency goal', () => {
+  assert.match(app,/if\(t\.expenses<=0\)/);
+  assert.match(app,/Add at least one current expense/);
+  assert.match(app,/formatFinancialResponse/);
+});
