@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {calculateTotals,slabTax,taxCalculation,retirementProjection,decisionResult,parseCsv,canEditRole,canEditRecordForUser} = require('../finance-core.js');
+const {calculateTotals,slabTax,taxCalculation,retirementProjection,decisionResult,parseCsv,canEditRole,canEditRecordForUser,formatFinancialResponse} = require('../finance-core.js');
 
 const closeTo = (actual, expected, tolerance = .01) => assert.ok(Math.abs(actual-expected)<=tolerance, `expected ${actual} to be within ${tolerance} of ${expected}`);
 const taxProfile = overrides => ({ageGroup:'Under 60',salary:0,otherIncome:0,basicDA:0,hraReceived:0,rentPaid:0,metro:false,homeLoanInterest:0,deduction80C:0,nps80CCD1B:0,healthSelf:0,healthParents:0,parentSenior:false,employerNps:0,otherDeductions:0,tds:0,...overrides});
@@ -128,4 +128,9 @@ test('contributors and members can edit only their own records', () => {
 
 test('read-only roles cannot edit even their own records', () => {
   assert.equal(canEditRecordForUser({role:'View only',memberId:'a'},'a'),false);assert.equal(canEditRecordForUser(null,'a'),false);
+});
+
+test('assistant responses preserve the four financial evidence sections', () => {
+  const answer=formatFinancialResponse({recorded:'Ledger value',calculated:'Projection',assumptions:'Six months',guidance:'Review it'});
+  ['Recorded facts','Calculated projection','Assumptions','General guidance'].forEach(label=>assert.match(answer,new RegExp(label)));
 });

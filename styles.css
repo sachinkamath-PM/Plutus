@@ -96,6 +96,7 @@ tr:last-child td { border-bottom:0; }
 .page-intro { display:flex; justify-content:space-between; align-items:end; gap:18px; margin-bottom:22px; }
 .page-intro h3 { margin:0 0 7px; font-family:Georgia,serif; font-size:25px; font-weight:500; }
 .page-intro p { margin:0; color:var(--muted); font-size:13px; }
+.context-strip{display:flex;gap:7px;flex-wrap:wrap;margin:-10px 0 18px}.context-strip span{border:1px solid var(--line);background:white;border-radius:18px;padding:6px 9px;font-size:10px;font-weight:700}.message{white-space:pre-wrap}.assistant-proposal{white-space:normal;margin-top:14px;padding:14px;border:1px solid #cfd8d2;background:#fff;border-radius:10px}.assistant-proposal p{font-size:11px;line-height:1.5}.assistant-proposal .row{justify-content:flex-end}
 .empty { padding:45px 20px; text-align:center; color:var(--muted); }
 .members-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; }
 .member-card { padding:22px; }

@@ -71,3 +71,19 @@ test('document declares the Plutus favicon', () => {
 test('sample expense CSV follows the documented contract', () => assert.equal(read('sample-expenses.csv').split(/\r?\n/)[0],'date,description,amount,category,member,frequency'));
 
 test('sample investment CSV follows the documented contract', () => assert.equal(read('sample-investments.csv').split(/\r?\n/)[0],'owner,name,type,value,cost,monthly'));
+
+test('assistant mutations remain guarded and passwordless', () => {
+  assert.match(app,/data-cancel-proposal/);
+  assert.match(app,/data-apply-proposal/);
+  assert.match(app,/This demo profile has view-only access/);
+  assert.match(app,/if\(!owner\)return notify\('Add a family member/);
+  assert.match(app,/target<=0/);
+  assert.match(app,/No change occurs until Apply/);
+  assert.doesNotMatch(app,/Create your encrypted vault|Vault passphrase|Google sign-in/);
+});
+
+test('assistant refuses to create a zero-target emergency goal', () => {
+  assert.match(app,/if\(t\.expenses<=0\)/);
+  assert.match(app,/Add at least one current expense/);
+  assert.match(app,/formatFinancialResponse/);
+});

@@ -1,6 +1,6 @@
 const VAULT_KEY = 'plutus_demo_vault_v1';
 const DEMO_SECRET_KEY = 'plutus_demo_device_key_v1';
-const {calculateTotals,taxCalculation,retirementProjection:projectRetirement,decisionResult:evaluateDecision,parseCsv,canEditRole,canEditRecordForUser} = PlutusCore;
+const {calculateTotals,taxCalculation,retirementProjection:projectRetirement,decisionResult:evaluateDecision,parseCsv,canEditRole,canEditRecordForUser,formatFinancialResponse} = PlutusCore;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -126,7 +126,7 @@ function defaultTaxProfile(person={}) {
 }
 function ensureSchema() {
   let changed=ensureUsers();
-  const defaults={liabilities:[],budgets:[],reviewQueue:[],consents:[],decisions:[]};
+  const defaults={liabilities:[],budgets:[],reviewQueue:[],consents:[],decisions:[],chat:[]};
   Object.entries(defaults).forEach(([key,value])=>{if(!Array.isArray(state[key])){state[key]=value;changed=true;}});
   if(!Array.isArray(state.connections)){state.connections=[{id:'aa',name:'Account Aggregator',description:'Banks, deposits and supported investments',status:'Available',kind:'regulated'},{id:'cas',name:'Mutual fund CAS',description:'CAMS and KFintech consolidated statements',status:'Import file',kind:'file'},{id:'gmail',name:'Gmail statements',description:'Read-only fallback for supported statements',status:'Planned',kind:'oauth'}];changed=true;}
   state.goals=(state.goals||[]).map((g,i)=>{if(g.type)return g;changed=true;return {...g,type:i?'Custom':'Emergency',targetDate:`${new Date().getFullYear()+5}-03-31`,monthly:0,priority:'Important',ownerId:state.members[0]?.id};});
@@ -280,13 +280,18 @@ function renderPlanner() {
 function renderAssistant() {
   const mode=state.settings.assistantMode||'Explain';
   const starter = state.chat.length ? '' : `<div class="message bot">Hello — I can explain the numbers currently stored in this vault. Ask about net worth, spending, savings, investments, emergency reserves, or retirement readiness.<div class="source">Uses only your local Plutus records</div></div>`;
-  $('#content').innerHTML=`<div class="page-intro"><div><h3>Ask about your family finances</h3><p>Choose how Plutus should help, then ask in everyday language.</p></div><span class="tag">Local analysis</span></div><div class="segmented assistant-modes">${['Explain','Calculate','Plan','Simulate','Prepare'].map(x=>`<button class="${x===mode?'active':''}" data-assistant-mode="${x}">${x}</button>`).join('')}</div><section class="assistant-shell"><div class="card chat"><div id="chat-log" class="chat-log">${starter}${state.chat.map(x=>`<div class="message ${x.role}">${esc(x.text)}${x.source?`<div class="source">${esc(x.source)}</div>`:''}</div>`).join('')}</div><form id="chat-form" class="chat-form"><input id="chat-input" autocomplete="off" placeholder="${mode==='Simulate'?'e.g. What if we invest ₹20,000 more?':mode==='Prepare'?'e.g. Summarise our finances for an adviser':'e.g. Can we increase our monthly investments?'}" required><button class="primary">Send</button></form></div><aside class="suggestions"><p class="eyebrow">${esc(mode.toUpperCase())} MODE</p>${['What is our net worth?','Which tax regime looks better?','Are we ready for retirement?','How large is our emergency fund?','Can we afford a large purchase?'].map(q=>`<button class="suggestion" data-question="${q}">${q}</button>`).join('')}<div class="callout">Plutus shows calculations and trade-offs, not regulated investment or tax advice. Your records remain in this encrypted local vault.</div></aside></section>`;
+  $('#content').innerHTML=`<div class="page-intro"><div><h3>Ask about your family finances</h3><p>Every answer separates records, calculations, assumptions and guidance.</p></div><span class="tag">Local · read-only first</span></div><div class="context-strip"><span>Financial assistant</span><span>${esc(state.settings.familyName)}</span><span>${state.investments.length} investments</span><span>${state.goals.length} goals</span></div><div class="segmented assistant-modes">${['Explain','Calculate','Plan','Simulate','Prepare'].map(x=>`<button class="${x===mode?'active':''}" data-assistant-mode="${x}">${x}</button>`).join('')}</div><section class="assistant-shell"><div class="card chat"><div id="chat-log" class="chat-log">${starter}${state.chat.map((x,i)=>`<div class="message ${x.role}">${esc(x.text)}${x.source?`<div class="source">${esc(x.source)}</div>`:''}${x.proposal&&x.proposal.status==='proposed'?`<article class="assistant-proposal"><b>${esc(x.proposal.title)}</b><p>${esc(x.proposal.summary)}</p><div class="row"><button class="secondary" data-cancel-proposal="${i}">Cancel</button><button class="primary" data-apply-proposal="${i}" ${canEdit()&&state.members.length?'':'disabled'}>Apply</button></div></article>`:''}</div>`).join('')}</div><form id="chat-form" class="chat-form"><input id="chat-input" autocomplete="off" placeholder="${mode==='Simulate'?'e.g. What if we invest ₹20,000 more?':mode==='Prepare'?'e.g. Summarise our finances for an adviser':'e.g. Can we increase our monthly investments?'}" required><button class="primary">Send</button></form></div><aside class="suggestions"><p class="eyebrow">${esc(mode.toUpperCase())} MODE</p>${['What is our net worth?','Which tax regime looks better?','Are we ready for retirement?','How large is our emergency fund?','Create an emergency goal'].map(q=>`<button class="suggestion" data-question="${q}">${q}</button>`).join('')}<div class="callout">Plutus never executes investments or payments. Workspace changes require explicit confirmation.</div></aside></section>`;
   const log=$('#chat-log'); log.scrollTop=log.scrollHeight;
 }
 function answerQuestion(q) {
   const t=totals(), lower=q.toLowerCase(), r=retirementProjection();
   const byCat={}; state.expenses.forEach(x=>byCat[x.category]=(byCat[x.category]||0)+Number(x.amount));
   const top=Object.entries(byCat).sort((a,b)=>b[1]-a[1])[0];
+  if(/create|add/.test(lower)&&/goal|obligation/.test(lower)) {
+    if(t.expenses<=0) return {text:'Add at least one current expense before creating an emergency reserve target.',source:'Expense ledger has no current outflow'};
+    const target=t.expenses*6;
+    return {text:'I prepared a reviewable goal proposal.',source:'Expense ledger',proposal:{title:'Create emergency reserve goal',summary:`Target ${money(target)}; current amount ₹0. No change occurs until Apply.`,status:'proposed',payload:{name:'Emergency reserve',type:'Emergency',target}}};
+  }
   if(/net worth|assets|wealth/.test(lower)) return {text:`Your tracked family net worth is ${money(t.netWorth)}: ${money(t.assets)} in assets less ${money(t.debt)} in liabilities. The investments have a recorded cost of ${money(t.cost)}, giving a ${t.gain>=0?'gain':'difference'} of ${money(Math.abs(t.gain))}.`,source:`${state.investments.length} investments and ${state.liabilities.length} liabilities`};
   if(/spend|expense|outflow|cost/.test(lower)) return {text:`Your estimated outflow this month is ${money(t.expenses)}. ${top?`${top[0]} is the largest recorded category at ${money(top[1])}.`:''}`,source:`${state.expenses.length} expense records; recurring items normalized monthly`};
   if(/retire|retirement/.test(lower)) return {text:`At the current assumptions, your projected retirement corpus is ${money(r.corpus)} versus a target of ${money(r.target)} — about ${r.coverage.toFixed(0)}% funded. The model estimates an additional ${money(r.required)} per month may be needed.`,source:`Planner assumptions: retirement at ${state.planner.retirementAge}, ${state.planner.returnRate}% return, ${state.planner.inflation}% inflation`};
@@ -366,6 +371,19 @@ document.addEventListener('click', async e => {
   const dismiss=e.target.closest('[data-dismiss-import]');if(dismiss){state.reviewQueue=state.reviewQueue.filter(x=>x.id!==dismiss.dataset.dismissImport);return saveAndRender('Import item dismissed');}
   const taxDocument=e.target.closest('[data-tax-document]');if(taxDocument){const memberId=state.settings.taxMemberId;if(!canEditRecord(memberId))return notify('This tax profile is view only');const p=state.taxProfiles[memberId];p.documents=p.documents||{};p.documents[taxDocument.dataset.taxDocument]=!p.documents[taxDocument.dataset.taxDocument];return saveAndRender('Filing checklist updated');}
   const q=e.target.closest('[data-question]'); if(q) sendQuestion(q.dataset.question);
+  const cancelProposal=e.target.closest('[data-cancel-proposal]');if(cancelProposal){const item=state.chat[Number(cancelProposal.dataset.cancelProposal)];if(item?.proposal)item.proposal.status='cancelled';return encryptState().then(renderAssistant);}
+  const applyProposal=e.target.closest('[data-apply-proposal]');if(applyProposal){
+    const item=state.chat[Number(applyProposal.dataset.applyProposal)];
+    if(!item?.proposal||item.proposal.status!=='proposed')return;
+    if(!canEdit())return notify('This demo profile has view-only access.');
+    const owner=state.members.find(x=>x.id===currentUser()?.memberId)||state.members[0];
+    const p=item.proposal.payload,target=Number(p?.target);
+    if(!owner)return notify('Add a family member before applying this proposal.');
+    if(!Number.isFinite(target)||target<=0)return notify('This proposal needs a positive target before it can be applied.');
+    state.goals.push({id:uid(),name:p.name,type:p.type,target,current:0,monthly:0,targetDate:new Date(new Date().setFullYear(new Date().getFullYear()+1)).toISOString().slice(0,10),ownerId:owner.id,priority:'High'});
+    item.proposal.status='applied';
+    return saveAndRender('Goal applied after confirmation');
+  }
   if(e.target.closest('[data-import-csv]')) importCsv();
   if(e.target.closest('[data-import-investments]')) importInvestmentCsv();
   if(e.target.closest('[data-connect-aa]')) showConnectionInfo();
@@ -384,7 +402,7 @@ document.addEventListener('change',async e=>{
 document.addEventListener('submit', e=>{
   if(e.target.id==='chat-form') { e.preventDefault(); const input=$('#chat-input'); sendQuestion(input.value); }
 });
-function sendQuestion(text) { if(!text.trim())return; state.chat.push({role:'user',text:text.trim()}); const a=answerQuestion(text); state.chat.push({role:'bot',...a}); encryptState().then(renderAssistant); }
+function sendQuestion(text) { if(!text.trim())return; state.chat.push({role:'user',text:text.trim()}); const a=answerQuestion(text); a.text=formatFinancialResponse({recorded:a.source||'Authorised local records.',calculated:a.text,assumptions:a.proposal?'Emergency target uses six months of current estimated outflow.':'Only the current vault and saved planner inputs are included.',guidance:a.proposal?'Review the proposal, then choose Apply or Cancel.':'Verify the linked records before making a consequential decision.'}); state.chat.push({role:'bot',...a}); encryptState().then(renderAssistant); }
 
 function selectMember(memberName) {
   if(!isOwner()) return member(currentUser().memberId);
