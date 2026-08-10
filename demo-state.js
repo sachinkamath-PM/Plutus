@@ -52,7 +52,11 @@ window.PlutusDemo = {
       decisions: [],
       planner: { currentAge: 38, retirementAge: 58, monthlyNeed: 120000, inflation: 6, returnRate: 10, retirementReturn: 7 },
       settings: { currency: 'INR', familyName: 'Mehta family', demo: true, assistantMode:'Explain' },
-      users: [{ id: uid(), memberId: a, name: 'Aarav', role: 'Owner' }],
+      users: [
+        { id: uid(), memberId: a, name: 'Aarav', role: 'Owner' },
+        { id: uid(), memberId: m, name: 'Mira', role: 'Partner' },
+        { id: uid(), memberId: c, name: 'Ishaan', role: 'Contributor' }
+      ],
       chat: []
     };
   }
