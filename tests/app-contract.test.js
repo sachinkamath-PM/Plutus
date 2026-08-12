@@ -42,8 +42,8 @@ test('modal labels are programmatically associated with their controls', () => {
   assert.match(app,/modal-field-\$\{type\}-\$\{index\}/);
 });
 
-test('demo reset removes the encrypted vault and device key', () => {
-  const handler=app.match(/\[data-delete-vault\][\s\S]{0,400}/)?.[0]||'';assert.match(handler,/removeItem\(VAULT_KEY\)/);assert.match(handler,/removeItem\(DEMO_SECRET_KEY\)/);
+test('demo reset removes the encrypted vault and non-exportable device key', () => {
+  const handler=app.match(/\[data-delete-vault\][\s\S]{0,400}/)?.[0]||'';assert.match(handler,/removeItem\(VAULT_KEY\)/);assert.match(handler,/deleteDeviceKey\(\)/);
 });
 
 test('obsolete passphrase wrappers are no longer accepted', () => {
@@ -52,7 +52,7 @@ test('obsolete passphrase wrappers are no longer accepted', () => {
 });
 
 test('financial records are encrypted before local persistence', () => {
-  assert.match(app,/crypto\.subtle\.encrypt/);assert.doesNotMatch(app,/localStorage\.setItem\([^,]+,\s*JSON\.stringify\(state\)/);
+  assert.match(app,/crypto\.subtle\.encrypt/);assert.match(app,/generateKey\(\{name:'AES-GCM',length:256\},false/);assert.doesNotMatch(app,/localStorage\.setItem\([^,]+,\s*JSON\.stringify\(state\)/);
 });
 
 test('privacy controls describe local demo data without account setup', () => {
