@@ -1,5 +1,8 @@
 const VAULT_KEY = 'plutus_demo_vault_v1';
-const DEMO_SECRET_KEY = 'plutus_demo_device_key_v1';
+const LEGACY_DEVICE_KEY = 'plutus_demo_device_key_v1';
+const KEY_DATABASE = 'plutus_demo_keys_v1';
+const KEY_STORE = 'keys';
+const WRAPPING_KEY_ID = 'vault-wrapping-key';
 const {calculateTotals,taxCalculation,retirementProjection:projectRetirement,decisionResult:evaluateDecision,parseCsv,canEditRole,canEditRecordForUser,formatFinancialResponse} = PlutusCore;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -29,10 +32,44 @@ const money = (n, compact = false) => {
 const uid = () => crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
 const esc = (value) => String(value ?? '').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 
-function demoSecret(){
-  let secret=localStorage.getItem(DEMO_SECRET_KEY);
-  if(!secret){secret=bytesToB64(crypto.getRandomValues(new Uint8Array(32)));localStorage.setItem(DEMO_SECRET_KEY,secret);}
-  return secret;
+function openKeyDatabase() {
+  return new Promise((resolve, reject) => {
+    const request=indexedDB.open(KEY_DATABASE,1);
+    request.onupgradeneeded=()=>request.result.createObjectStore(KEY_STORE);
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error);
+  });
+}
+async function readDeviceKey() {
+  const db=await openKeyDatabase();
+  return new Promise((resolve,reject)=>{const request=db.transaction(KEY_STORE).objectStore(KEY_STORE).get(WRAPPING_KEY_ID);request.onsuccess=()=>{db.close();resolve(request.result||null);};request.onerror=()=>{db.close();reject(request.error);};});
+}
+async function saveDeviceKey(key) {
+  const db=await openKeyDatabase();
+  return new Promise((resolve,reject)=>{const request=db.transaction(KEY_STORE,'readwrite').objectStore(KEY_STORE).put(key,WRAPPING_KEY_ID);request.onsuccess=()=>{db.close();resolve();};request.onerror=()=>{db.close();reject(request.error);};});
+}
+async function deleteDeviceKey() {
+  const db=await openKeyDatabase();
+  return new Promise((resolve,reject)=>{const request=db.transaction(KEY_STORE,'readwrite').objectStore(KEY_STORE).delete(WRAPPING_KEY_ID);request.onsuccess=()=>{db.close();resolve();};request.onerror=()=>{db.close();reject(request.error);};});
+}
+async function createDeviceKey() {
+  return crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+}
+async function deviceKey() {
+  const stored=await readDeviceKey();
+  if(stored){localStorage.removeItem(LEGACY_DEVICE_KEY);return stored;}
+  const legacyValue=localStorage.getItem(LEGACY_DEVICE_KEY);
+  const vault=JSON.parse(localStorage.getItem(VAULT_KEY)||'null');
+  const key=await createDeviceKey();
+  if(legacyValue&&vault?.version>=3&&vault.device?.salt){
+    const legacyKey=await deriveLegacyKey(legacyValue,b64ToBytes(vault.device.salt));
+    const masterBytes=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:b64ToBytes(vault.device.iv)},legacyKey,b64ToBytes(vault.device.wrappedKey)));
+    vault.device=await wrapMasterKey(key,masterBytes);
+    localStorage.setItem(VAULT_KEY,JSON.stringify(vault));
+  }
+  await saveDeviceKey(key);
+  localStorage.removeItem(LEGACY_DEVICE_KEY);
+  return key;
 }
 
 const demoState = () => PlutusDemo.createState(uid);
@@ -45,21 +82,19 @@ function bytesToB64(bytes) {
 function b64ToBytes(str) {
   const raw = atob(str); return Uint8Array.from(raw, c => c.charCodeAt(0));
 }
-async function deriveKey(deviceSecret, salt) {
-  const material = await crypto.subtle.importKey('raw', enc.encode(deviceSecret), 'PBKDF2', false, ['deriveKey']);
+async function deriveLegacyKey(legacyValue, salt) {
+  const material = await crypto.subtle.importKey('raw', enc.encode(legacyValue), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey({ name:'PBKDF2', salt, iterations:250000, hash:'SHA-256' }, material, { name:'AES-GCM', length:256 }, false, ['encrypt','decrypt']);
 }
 async function importMasterKey(bytes) {
   return crypto.subtle.importKey('raw', bytes, {name:'AES-GCM'}, false, ['encrypt','decrypt']);
 }
-async function wrapMasterKey(secret, masterBytes) {
-  const salt=crypto.getRandomValues(new Uint8Array(16)), iv=crypto.getRandomValues(new Uint8Array(12));
-  const key=await deriveKey(secret,salt);
+async function wrapMasterKey(key, masterBytes) {
+  const iv=crypto.getRandomValues(new Uint8Array(12));
   const wrapped=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,masterBytes);
-  return {salt:bytesToB64(salt),iv:bytesToB64(iv),wrappedKey:bytesToB64(new Uint8Array(wrapped))};
+  return {iv:bytesToB64(iv),wrappedKey:bytesToB64(new Uint8Array(wrapped))};
 }
-async function unwrapMasterKey(secret, wrapper) {
-  const key=await deriveKey(secret,b64ToBytes(wrapper.salt));
+async function unwrapMasterKey(key, wrapper) {
   const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64ToBytes(wrapper.iv)},key,b64ToBytes(wrapper.wrappedKey));
   return new Uint8Array(raw);
 }
@@ -105,7 +140,9 @@ async function openVault(deviceSecret) {
     return;
   }
   if(vault.version>=2) throw new Error('This obsolete demo vault format must be reset.');
-  const key = await deriveKey(deviceSecret, b64ToBytes(vault.salt));
+  const legacyValue=localStorage.getItem(LEGACY_DEVICE_KEY);
+  if(!legacyValue)throw new Error('This obsolete demo vault format must be reset.');
+  const key = await deriveLegacyKey(legacyValue, b64ToBytes(vault.salt));
   const plain = await crypto.subtle.decrypt({ name:'AES-GCM', iv:b64ToBytes(vault.iv) }, key, b64ToBytes(vault.data));
   state = JSON.parse(dec.decode(plain));
   ensureSchema();
@@ -389,7 +426,7 @@ document.addEventListener('click', async e => {
   if(e.target.closest('[data-connect-aa]')) showConnectionInfo();
   const assistantMode=e.target.closest('[data-assistant-mode]'); if(assistantMode){state.settings.assistantMode=assistantMode.dataset.assistantMode;await encryptState();return renderAssistant();}
   if(e.target.closest('[data-switch-user]')) openAccountSwitcher();
-  if(e.target.closest('[data-delete-vault]')&&confirm('Reset this browser\'s Plutus demo data and start fresh?')) { localStorage.removeItem(VAULT_KEY);localStorage.removeItem(DEMO_SECRET_KEY);location.reload(); }
+  if(e.target.closest('[data-delete-vault]')&&confirm('Reset this browser\'s Plutus demo data and start fresh?')) { localStorage.removeItem(VAULT_KEY);localStorage.removeItem(LEGACY_DEVICE_KEY);await deleteDeviceKey();location.reload(); }
 });
 document.addEventListener('input', async e=>{
   if(e.target.dataset.plan) { state.planner[e.target.dataset.plan]=+e.target.value; await encryptState(); renderPlanner(); }
@@ -420,8 +457,8 @@ async function startDemo(){
   showLoading();
   try{
     if(!window.crypto?.subtle)throw new Error('Secure browser features are unavailable.');
-    const secret=demoSecret(),exists=!!localStorage.getItem(VAULT_KEY);
-    if(exists)await openVault(secret);else await createVault(secret);
+    const key=await deviceKey(),exists=!!localStorage.getItem(VAULT_KEY);
+    if(exists)await openVault(key);else await createVault(key);
     ensureSchema();
     activeUserId=(state.users.find(x=>x.role==='Owner')||state.users[0]).id;
     $('#lock-screen').classList.add('hidden');$('#app').classList.remove('hidden');setView('dashboard');
