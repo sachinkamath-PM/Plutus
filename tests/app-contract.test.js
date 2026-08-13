@@ -19,7 +19,7 @@ test('demo data and finance core load before the application', () => {
 });
 
 test('asset cache versions match the current release', () => {
-  assert.match(html,/styles\.css\?v=10/);assert.match(html,/demo-state\.js\?v=1/);assert.match(html,/finance-core\.js\?v=1/);assert.match(html,/app\.js\?v=12/);
+  assert.match(html,/styles\.css\?v=10/);assert.match(html,/demo-state\.js\?v=2/);assert.match(html,/finance-core\.js\?v=1/);assert.match(html,/app\.js\?v=13/);
 });
 
 test('startup fallback keeps the product from rendering blank', () => {
@@ -57,6 +57,19 @@ test('financial records are encrypted before local persistence', () => {
 
 test('privacy controls describe local demo data without account setup', () => {
   assert.match(app,/Profiles are available immediately in this browser/);assert.match(app,/Reset demo data/);
+});
+
+test('demo provides owner, partner, and contributor profiles', () => {
+  assert.match(demoState,/role: 'Owner'/);
+  assert.match(demoState,/role: 'Partner'/);
+  assert.match(demoState,/role: 'Contributor'/);
+  assert.match(app,/state\.members\.forEach/);
+});
+
+test('generated workspace fields receive programmatic labels', () => {
+  assert.match(app,/function connectFieldLabels/);
+  assert.match(app,/label\.htmlFor = control\.id/);
+  assert.match(app,/connectFieldLabels\(\)/);
 });
 
 test('manifest uses the current Plutus theme', () => {

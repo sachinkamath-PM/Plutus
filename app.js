@@ -153,10 +153,15 @@ async function openVault(deviceSecret) {
 }
 
 function ensureUsers() {
-  if (Array.isArray(state.users) && state.users.length) return false;
-  const first = state.members[0];
-  state.users = [{ id:uid(), memberId:first?.id || null, name:first?.name || 'Workspace owner', role:'Owner' }];
-  return true;
+  let changed = false;
+  if (!Array.isArray(state.users)) { state.users = []; changed = true; }
+  state.members.forEach((person, index) => {
+    if (state.users.some(user => user.memberId === person.id)) return;
+    const role = index === 0 || person.role === 'Primary' ? 'Owner' : person.role === 'Partner' ? 'Partner' : 'Contributor';
+    state.users.push({ id:uid(), memberId:person.id, name:person.name, role });
+    changed = true;
+  });
+  return changed;
 }
 function defaultTaxProfile(person={}) {
   return {assessmentYear:'2026-27',ageGroup:'Under 60',salary:Number(person.income||0)*12,otherIncome:0,basicDA:Number(person.income||0)*.5*12,hraReceived:0,rentPaid:0,metro:false,homeLoanInterest:0,deduction80C:0,nps80CCD1B:0,healthSelf:0,healthParents:0,parentSenior:false,employerNps:0,otherDeductions:0,tds:0,documents:{form16:false,ais:false,form26as:false,bankInterest:false,rentProof:false,deductions:false,capitalGains:false}};
@@ -221,6 +226,16 @@ function setView(view) {
   $$('.nav-item').forEach(x => x.classList.toggle('active', x.dataset.view === view));
   $('#page-kicker').textContent = pageMeta[view][0]; $('#page-title').textContent = pageMeta[view][1];
   renderers[view]();
+  connectFieldLabels();
+}
+
+function connectFieldLabels() {
+  $$('.field', $('#content')).forEach((field, index) => {
+    const label = $('label', field), control = $('input, select, textarea', field);
+    if (!label || !control) return;
+    if (!control.id) control.id = `workspace-field-${currentView}-${index}`;
+    label.htmlFor = control.id;
+  });
 }
 
 function renderDashboard() {
@@ -429,10 +444,10 @@ document.addEventListener('click', async e => {
   if(e.target.closest('[data-delete-vault]')&&confirm('Reset this browser\'s Plutus demo data and start fresh?')) { localStorage.removeItem(VAULT_KEY);localStorage.removeItem(LEGACY_DEVICE_KEY);await deleteDeviceKey();location.reload(); }
 });
 document.addEventListener('input', async e=>{
-  if(e.target.dataset.plan) { state.planner[e.target.dataset.plan]=+e.target.value; await encryptState(); renderPlanner(); }
+  if(e.target.dataset.plan) { state.planner[e.target.dataset.plan]=+e.target.value; await encryptState(); renderPlanner(); connectFieldLabels(); }
 });
 document.addEventListener('change',async e=>{
-  if(e.target.dataset.decision){state.decisionDraft[e.target.dataset.decision]=+e.target.value;await encryptState();return renderDecisions();}
+  if(e.target.dataset.decision){state.decisionDraft[e.target.dataset.decision]=+e.target.value;await encryptState();renderDecisions();connectFieldLabels();return;}
   if(e.target.matches('[data-tax-member]')){state.settings.taxMemberId=e.target.value;if(!state.taxProfiles[e.target.value])state.taxProfiles[e.target.value]=defaultTaxProfile(member(e.target.value));await encryptState();return renderTaxes();}
   if(e.target.dataset.taxKey){const memberId=state.settings.taxMemberId;if(!canEditRecord(memberId))return;const key=e.target.dataset.taxKey,value=e.target.value;state.taxProfiles[memberId][key]=['metro','parentSenior'].includes(key)?value==='true':key==='ageGroup'?value:Number(value)||0;await encryptState();return renderTaxes();}
 });
