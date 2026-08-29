@@ -55,5 +55,43 @@ window.PlutusDemo = {
       users: [{ id: uid(), memberId: a, name: 'Aarav', role: 'Owner' }],
       chat: []
     };
+  },
+  createPersonalState(uid, profile = {}) {
+    const state = this.createState(uid);
+    const memberId = uid();
+    const name = String(profile.name || 'Portfolio owner').trim();
+    const familyName = String(profile.familyName || `${name}'s household`).trim();
+    const income = Math.max(0, Number(profile.income) || 0);
+    state.members = [{ id:memberId, name, role:'Primary', income, color:'#0071e3' }];
+    state.users = [{ id:uid(), memberId, name, role:'Owner' }];
+    state.investments = [];
+    state.expenses = [];
+    state.goals = [];
+    state.liabilities = [];
+    state.budgets = [];
+    state.reviewQueue = [];
+    state.consents = [];
+    state.decisions = [];
+    state.chat = [];
+    state.importBatches = [];
+    state.taxProfiles = {
+      [memberId]: {
+        assessmentYear:'2026-27', ageGroup:'Under 60', salary:income*12, otherIncome:0,
+        basicDA:income*6, hraReceived:0, rentPaid:0, metro:false, homeLoanInterest:0,
+        deduction80C:0, nps80CCD1B:0, healthSelf:0, healthParents:0, parentSenior:false,
+        employerNps:0, otherDeductions:0, tds:0,
+        documents:{form16:false,ais:false,form26as:false,bankInterest:false,rentProof:false,deductions:false,capitalGains:false}
+      }
+    };
+    state.settings = {
+      ...state.settings,
+      familyName,
+      demo:false,
+      onboardingComplete:true,
+      taxMemberId:memberId,
+      createdAt:new Date().toISOString(),
+      lastBackupAt:null
+    };
+    return state;
   }
 };

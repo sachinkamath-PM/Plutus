@@ -7,7 +7,7 @@
   <title>Plutus — Your family wealth, in one place</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="styles.css?v=10" />
+  <link rel="stylesheet" href="styles.css?v=11" />
 </head>
 <body>
   <noscript>
@@ -29,7 +29,22 @@
       <h1 id="lock-title">Opening your demo workspace</h1>
       <p id="lock-copy" class="muted">Plutus keeps this browser's demo records encrypted and opens them automatically.</p>
       <p id="lock-error" class="error" role="alert"></p>
-      <p class="fine-print">The demo opens instantly in this browser.</p>
+      <div id="workspace-choice" class="workspace-choice hidden">
+        <button id="create-personal" class="primary full" type="button">Create my private workspace</button>
+        <button id="open-demo" class="secondary full" type="button">Explore with demo data</button>
+        <button id="restore-first-run" class="ghost full" type="button">Restore encrypted backup</button>
+      </div>
+      <div id="unlock-actions" class="workspace-choice hidden">
+        <button id="unlock-workspace" class="primary full" type="button">Unlock workspace</button>
+        <button id="restore-locked" class="ghost full" type="button">Restore encrypted backup</button>
+      </div>
+      <form id="personal-setup" class="hidden">
+        <div class="field"><label for="setup-name">Your name</label><input id="setup-name" autocomplete="name" required placeholder="e.g. Sachin"></div>
+        <div class="field"><label for="setup-household">Workspace name</label><input id="setup-household" required placeholder="e.g. Kamath household"></div>
+        <div class="field"><label for="setup-income">Monthly household income</label><input id="setup-income" type="number" min="0" value="0"></div>
+        <div class="lock-actions"><button id="cancel-personal" class="ghost" type="button">Back</button><button class="primary" type="submit">Create encrypted workspace</button></div>
+      </form>
+      <p id="lock-footnote" class="fine-print">Your workspace is encrypted and remains on this device.</p>
     </div>
   </section>
 
@@ -77,23 +92,9 @@
     </form>
   </dialog>
 
-  <script>
-    function showLoadFailure() {
-      var lockScreen = document.getElementById("lock-screen");
-      var lockTitle = document.getElementById("lock-title");
-      var lockCopy = document.getElementById("lock-copy");
-      var lockError = document.getElementById("lock-error");
-      if (!lockScreen || !lockTitle || !lockCopy) return;
-      lockScreen.classList.remove("hidden");
-      lockTitle.textContent = "Plutus could not finish loading";
-      lockCopy.textContent = "Refresh the page. If this keeps happening, your encrypted vault is still safe on this device.";
-      if (lockError) lockError.textContent = "A required app file failed to load or start.";
-    }
-    window.addEventListener("error", showLoadFailure, true);
-    window.addEventListener("unhandledrejection", showLoadFailure);
-  </script>
-  <script src="demo-state.js?v=1"></script>
+  <script src="bootstrap.js?v=1"></script>
+  <script src="demo-state.js?v=2"></script>
   <script src="finance-core.js?v=1"></script>
-  <script src="app.js?v=12"></script>
+  <script src="app.js?v=14"></script>
 </body>
 </html>

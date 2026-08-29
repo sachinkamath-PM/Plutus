@@ -106,6 +106,38 @@
     return rows;
   }
 
+  function xirr(cashflows = []) {
+    const flows=(Array.isArray(cashflows)?cashflows:[]).map(flow=>({amount:number(flow.amount),date:new Date(`${flow.date}T00:00:00`)})).filter(flow=>flow.amount&&Number.isFinite(flow.date.getTime())).sort((a,b)=>a.date-b.date);
+    if(flows.length<2||!flows.some(flow=>flow.amount<0)||!flows.some(flow=>flow.amount>0))return null;
+    const origin=flows[0].date;
+    const npv=rate=>flows.reduce((sum,flow)=>sum+flow.amount/Math.pow(1+rate,(flow.date-origin)/31557600000),0);
+    let low=-.9999,high=1,lowValue=npv(low),highValue=npv(high);
+    while(lowValue*highValue>0&&high<1000000){high*=2;highValue=npv(high);}
+    if(!Number.isFinite(lowValue)||!Number.isFinite(highValue)||lowValue*highValue>0)return null;
+    for(let i=0;i<160;i++){
+      const mid=(low+high)/2,value=npv(mid);
+      if(Math.abs(value)<.000001)return mid*100;
+      if(lowValue*value<=0){high=mid;highValue=value;}else{low=mid;lowValue=value;}
+    }
+    return ((low+high)/2)*100;
+  }
+
+  function portfolioMetrics(investments = [], transactions = [], asOf = new Date()) {
+    const holdings=Array.isArray(investments)?investments:[],when=asOf instanceof Date?asOf:new Date(asOf);
+    const value=holdings.reduce((sum,item)=>sum+nonNegative(item.value),0),cost=holdings.reduce((sum,item)=>sum+nonNegative(item.cost),0);
+    const absoluteReturn=cost?(value-cost)/cost*100:0;
+    const flows=(Array.isArray(transactions)?transactions:[]).map(item=>({date:item.date,amount:['sell','dividend','interest'].includes(String(item.kind).toLowerCase())?nonNegative(item.amount):-nonNegative(item.amount)}));
+    if(flows.length)flows.push({date:when.toISOString().slice(0,10),amount:value});
+    const moneyWeightedReturn=xirr(flows);
+    const byType={},byInstitution={};
+    holdings.forEach(item=>{byType[item.type||'Other']=(byType[item.type||'Other']||0)+nonNegative(item.value);byInstitution[item.institution||'Unspecified']=(byInstitution[item.institution||'Unspecified']||0)+nonNegative(item.value);});
+    const warnings=[];
+    Object.entries(byType).forEach(([name,amount])=>{if(value&&amount/value>.4)warnings.push(`${name} is ${(amount/value*100).toFixed(0)}% of the portfolio.`);});
+    holdings.forEach(item=>{if(value&&nonNegative(item.value)/value>.25)warnings.push(`${item.name||'One holding'} is ${(nonNegative(item.value)/value*100).toFixed(0)}% of the portfolio.`);});
+    Object.entries(byInstitution).forEach(([name,amount])=>{if(name!=='Unspecified'&&value&&amount/value>.5)warnings.push(`${name} holds ${(amount/value*100).toFixed(0)}% of tracked assets.`);});
+    return {value,cost,gain:value-cost,absoluteReturn,moneyWeightedReturn,byType,byInstitution,warnings:[...new Set(warnings)]};
+  }
+
   function canEditRole(role) {
     return ['Owner','Partner','Member','Contributor'].includes(role);
   }
@@ -118,5 +150,5 @@
     return `Recorded facts\n${recorded}\n\nCalculated projection\n${calculated}\n\nAssumptions\n${assumptions}\n\nGeneral guidance\n${guidance}`;
   }
 
-  return Object.freeze({calculateTotals,slabTax,taxCalculation,retirementProjection,decisionResult,parseCsv,canEditRole,canEditRecordForUser,formatFinancialResponse});
+  return Object.freeze({calculateTotals,slabTax,taxCalculation,retirementProjection,decisionResult,parseCsv,xirr,portfolioMetrics,canEditRole,canEditRecordForUser,formatFinancialResponse});
 }));

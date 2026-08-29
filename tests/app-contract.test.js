@@ -9,6 +9,7 @@ const root=path.resolve(__dirname,'..');
 const read=name=>fs.readFileSync(path.join(root,name),'utf8');
 const html=read('index.html');
 const app=read('app.js');
+const bootstrap=read('bootstrap.js');
 const demoState=read('demo-state.js');
 const manifest=JSON.parse(read('manifest.webmanifest'));
 
@@ -19,18 +20,72 @@ test('demo data and finance core load before the application', () => {
 });
 
 test('asset cache versions match the current release', () => {
-  assert.match(html,/styles\.css\?v=10/);assert.match(html,/demo-state\.js\?v=1/);assert.match(html,/finance-core\.js\?v=1/);assert.match(html,/app\.js\?v=12/);
+  assert.match(html,/styles\.css\?v=11/);assert.match(html,/demo-state\.js\?v=2/);assert.match(html,/finance-core\.js\?v=1/);assert.match(html,/app\.js\?v=14/);
 });
 
 test('startup fallback keeps the product from rendering blank', () => {
   assert.match(html,/JavaScript is required/);
-  assert.match(html,/Plutus could not finish loading/);
-  assert.match(html,/unhandledrejection/);
+  assert.match(bootstrap,/Plutus could not finish loading/);
+  assert.match(bootstrap,/unhandledrejection/);
 });
 
-test('demo opens directly without an identity or verification screen', () => {
-  assert.match(html,/Opening your demo workspace/);assert.doesNotMatch(html,/type="password"|Sign in|Create private vault|Google sign-in/);assert.match(app,/startDemo\(\)/);
+test('desktop packaging uses a restricted Tauri capability and bundled assets', () => {
+  const tauri=JSON.parse(read('src-tauri/tauri.conf.json'));
+  const capability=JSON.parse(read('src-tauri/capabilities/default.json'));
+  assert.equal(tauri.identifier,'in.co.buildquick.plutus');
+  assert.equal(tauri.build.frontendDist,'../dist');
+  assert.deepEqual(tauri.app.security.capabilities,['main-window']);
+  assert.deepEqual(capability.permissions,['core:default']);
+  assert.match(tauri.app.security.csp,/object-src 'none'/);
+  assert.equal(tauri.app.withGlobalTauri,true);
+});
+
+test('desktop vaults use SQLite persistence and operating-system key protection', () => {
+  const rust=read('src-tauri/src/lib.rs');
+  assert.match(rust,/plutus-vault\.sqlite3/);
+  assert.match(rust,/journal_mode/);
+  assert.match(rust,/KEYRING_SERVICE/);
+  assert.match(rust,/vault_restore_previous/);
+  assert.match(app,/vault_get_or_create_key/);
+  assert.match(app,/vault_integrity/);
+  assert.match(app,/AUTO_LOCK_MS/);
+  assert.match(app,/lockWorkspace/);
+});
+
+test('first run offers a personal workspace or an isolated demo', () => {
+  assert.match(html,/Create my private workspace/);assert.match(html,/Explore with demo data/);assert.doesNotMatch(html,/Sign in|Google sign-in/);assert.match(app,/startPlutus\(\)/);
   assert.doesNotMatch(app,/Google sign-in|data-save-login|showPinPrompt|showOwnerPrompt|showRecoveryCode/);
+});
+
+test('personal workspaces start without seeded financial records', () => {
+  assert.match(demoState,/createPersonalState\(uid, profile/);
+  for(const collection of ['investments','expenses','goals','liabilities','reviewQueue'])assert.match(demoState,new RegExp(`state\\.${collection} = \\[\\]`));
+  assert.match(demoState,/demo:false/);
+});
+
+test('an incomplete personal workspace does not claim a health score', () => {
+  assert.match(app,/Complete your financial picture/);
+  assert.match(app,/Add expenses to calculate cash flow/);
+  assert.match(app,/healthReady\?score:'—'/);
+});
+
+test('portfolio imports are reviewed and reversible', () => {
+  assert.match(app,/openInvestmentImportReview/);
+  assert.match(app,/data-confirm-investment-import/);
+  assert.match(app,/data-undo-investment-import/);
+  assert.match(app,/importBatches/);
+  assert.match(app,/open_portfolio_file/);
+  assert.match(app,/purchase_date/);
+  assert.match(app,/existingId/);
+});
+
+test('portable backups use passphrase-derived AES-GCM encryption', () => {
+  assert.match(app,/plutus-encrypted-backup/);
+  assert.match(app,/iterations:310000/);
+  assert.match(app,/deriveBackupKey/);
+  assert.match(app,/data-confirm-restore/);
+  assert.match(app,/save_backup_file/);
+  assert.match(app,/open_backup_file/);
 });
 
 test('dialogs expose close controls and backdrop dismissal', () => {
@@ -55,8 +110,8 @@ test('financial records are encrypted before local persistence', () => {
   assert.match(app,/crypto\.subtle\.encrypt/);assert.match(app,/generateKey\(\{name:'AES-GCM',length:256\},false/);assert.doesNotMatch(app,/localStorage\.setItem\([^,]+,\s*JSON\.stringify\(state\)/);
 });
 
-test('privacy controls describe local demo data without account setup', () => {
-  assert.match(app,/Profiles are available immediately in this browser/);assert.match(app,/Reset demo data/);
+test('privacy controls cover local access, backup and workspace reset', () => {
+  assert.match(app,/Owners control workspace settings/);assert.match(app,/Encrypted backup/);assert.match(app,/Reset workspace/);
 });
 
 test('manifest uses the current Plutus theme', () => {
@@ -70,7 +125,7 @@ test('document declares the Plutus favicon', () => {
 
 test('sample expense CSV follows the documented contract', () => assert.equal(read('sample-expenses.csv').split(/\r?\n/)[0],'date,description,amount,category,member,frequency'));
 
-test('sample investment CSV follows the documented contract', () => assert.equal(read('sample-investments.csv').split(/\r?\n/)[0],'owner,name,type,value,cost,monthly'));
+test('sample investment CSV follows the documented contract', () => assert.equal(read('sample-investments.csv').split(/\r?\n/)[0],'owner,name,type,value,cost,monthly,institution,folio,quantity,price,purchase_date,asof,goal'));
 
 test('assistant mutations remain guarded and passwordless', () => {
   assert.match(app,/data-cancel-proposal/);

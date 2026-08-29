@@ -112,6 +112,7 @@ label { font-size:11px; font-weight:750; color:#536059; }
 input, select { width:100%; border:1px solid #d3d6d0; background:white; color:var(--ink); border-radius:9px; padding:11px 12px; outline:none; }
 input:focus, select:focus { border-color:#527c68; box-shadow:0 0 0 3px rgba(82,124,104,.12); }
 .modal-actions { display:flex; justify-content:flex-end; gap:9px; margin-top:22px; }
+.import-preview { overflow:auto; max-height:360px; margin-top:16px; border:1px solid var(--line); border-radius:12px; }
 dialog { width:min(560px, calc(100vw - 30px)); border:0; border-radius:17px; padding:0; box-shadow:0 30px 80px rgba(15,32,24,.28); }
 dialog::backdrop { background:rgba(13,30,22,.55); backdrop-filter:blur(3px); }
 .modal-shell { padding:25px; }
@@ -150,6 +151,9 @@ input[type="range"] { padding:0; accent-color:var(--forest-2); }
 .reset-link { display:block; margin:8px auto 0; padding:3px; border:0; background:transparent; color:#a33a31; font-size:10px; font-weight:650; }
 .reset-link:hover { text-decoration:underline; }
 .fine-print { color:#8a938e; font-size:10px; line-height:1.5; margin:16px 0 0; }
+.workspace-choice { display:grid; gap:10px; margin-top:24px; }
+.lock-actions { display:flex; justify-content:flex-end; gap:9px; margin-top:8px; }
+.lock-card .field { text-align:left; }
 .error { min-height:16px; color:#b44232; font-size:11px; }
 .toast { position:fixed; right:24px; bottom:24px; padding:12px 16px; background:#172a21; color:white; border-radius:10px; opacity:0; transform:translateY(8px); transition:.2s; z-index:30; font-size:12px; pointer-events:none; }
 .toast.show { opacity:1; transform:none; }

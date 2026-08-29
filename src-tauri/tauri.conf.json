@@ -1,0 +1,52 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Plutus",
+  "version": "0.3.0",
+  "identifier": "in.co.buildquick.plutus",
+  "build": {
+    "beforeDevCommand": "node scripts/build-desktop-assets.mjs",
+    "beforeBuildCommand": "node scripts/build-desktop-assets.mjs",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'",
+      "capabilities": ["main-window"]
+    },
+    "windows": [
+      {
+        "label": "main",
+        "title": "Plutus — Private Family Finance",
+        "width": 1440,
+        "height": 960,
+        "minWidth": 960,
+        "minHeight": 680,
+        "resizable": true,
+        "fullscreen": false,
+        "center": true
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "category": "Finance",
+    "shortDescription": "Private family finance on your computer",
+    "longDescription": "Plutus brings investments, expenses, taxes, goals and financial planning into a private local workspace.",
+    "copyright": "Copyright © 2026 BuildQuick",
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    },
+    "windows": {
+      "digestAlgorithm": "sha256"
+    }
+  }
+}

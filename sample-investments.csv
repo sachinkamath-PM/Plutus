@@ -1,4 +1,4 @@
-owner,name,type,value,cost,monthly
-Aarav,Nifty 50 Index Fund,Mutual funds,850000,720000,15000
-Mira,Public Provident Fund,PPF,620000,600000,5000
-Aarav,Employee Provident Fund,EPF,1250000,1100000,12000
+owner,name,type,value,cost,monthly,institution,folio,quantity,price,purchase_date,asof,goal
+Aarav,Nifty 50 Index Fund,Mutual funds,850000,720000,15000,CAMS,MF-001,3200,265.625,2022-04-01,2026-08-30,Retirement
+Mira,Public Provident Fund,PPF,620000,600000,5000,SBI,PPF-001,0,0,2021-04-01,2026-08-30,Retirement
+Aarav,Employee Provident Fund,EPF,1250000,1100000,12000,EPFO,EPF-001,0,0,2020-04-01,2026-08-30,Retirement

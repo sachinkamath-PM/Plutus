@@ -3,7 +3,7 @@ const LEGACY_DEVICE_KEY = 'plutus_demo_device_key_v1';
 const KEY_DATABASE = 'plutus_demo_keys_v1';
 const KEY_STORE = 'keys';
 const WRAPPING_KEY_ID = 'vault-wrapping-key';
-const {calculateTotals,taxCalculation,retirementProjection:projectRetirement,decisionResult:evaluateDecision,parseCsv,canEditRole,canEditRecordForUser,formatFinancialResponse} = PlutusCore;
+const {calculateTotals,taxCalculation,retirementProjection:projectRetirement,decisionResult:evaluateDecision,parseCsv,portfolioMetrics,canEditRole,canEditRecordForUser,formatFinancialResponse} = PlutusCore;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -14,6 +14,12 @@ let currentView = 'dashboard';
 let toastTimer;
 let activeUserId = null;
 let saveQueue = Promise.resolve();
+let firstRunDeviceKey = null;
+let pendingInvestmentImport = null;
+let pendingRestoreFile = null;
+let lastVaultUpdatedAt = null;
+let inactivityTimer = null;
+const AUTO_LOCK_MS = 15*60*1000;
 
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
@@ -31,6 +37,8 @@ const money = (n, compact = false) => {
 };
 const uid = () => crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
 const esc = (value) => String(value ?? '').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
+const isDesktop = () => document.documentElement.dataset.runtime === 'desktop';
+const nativeInvoke = (command, args = {}) => window.__TAURI__.core.invoke(command, args);
 
 function openKeyDatabase() {
   return new Promise((resolve, reject) => {
@@ -73,6 +81,7 @@ async function deviceKey() {
 }
 
 const demoState = () => PlutusDemo.createState(uid);
+const personalState = profile => PlutusDemo.createPersonalState(uid,profile);
 
 function bytesToB64(bytes) {
   let str = '';
@@ -112,9 +121,15 @@ function encryptState() {
   saveQueue = saveQueue.catch(() => {}).then(async () => {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const encrypted = await crypto.subtle.encrypt({ name:'AES-GCM', iv }, key, enc.encode(snapshot));
-    const prior = JSON.parse(localStorage.getItem(VAULT_KEY) || '{}');
-    if(prior.version>=2) localStorage.setItem(VAULT_KEY, JSON.stringify({...prior,dataIv:bytesToB64(iv),data:bytesToB64(new Uint8Array(encrypted)),updatedAt:new Date().toISOString()}));
-    else localStorage.setItem(VAULT_KEY, JSON.stringify({version:1,salt:prior.salt,iv:bytesToB64(iv),data:bytesToB64(new Uint8Array(encrypted)),updatedAt:new Date().toISOString()}));
+    lastVaultUpdatedAt=new Date().toISOString();
+    if(isDesktop()) {
+      const envelope={version:4,dataIv:bytesToB64(iv),data:bytesToB64(new Uint8Array(encrypted)),updatedAt:lastVaultUpdatedAt};
+      await nativeInvoke('vault_save',{payload:JSON.stringify(envelope)});
+    } else {
+      const prior = JSON.parse(localStorage.getItem(VAULT_KEY) || '{}');
+      if(prior.version>=2) localStorage.setItem(VAULT_KEY, JSON.stringify({...prior,dataIv:bytesToB64(iv),data:bytesToB64(new Uint8Array(encrypted)),updatedAt:lastVaultUpdatedAt}));
+      else localStorage.setItem(VAULT_KEY, JSON.stringify({version:1,salt:prior.salt,iv:bytesToB64(iv),data:bytesToB64(new Uint8Array(encrypted)),updatedAt:lastVaultUpdatedAt}));
+    }
     setSaveStatus('Saved');
   }).catch(error => {
     setSaveStatus('Save failed', 'error');
@@ -122,21 +137,32 @@ function encryptState() {
   });
   return saveQueue;
 }
-async function createVault(deviceSecret) {
-  sessionMasterBytes=crypto.getRandomValues(new Uint8Array(32));
+async function createVault(deviceSecret, initialState = demoState()) {
+  sessionMasterBytes=isDesktop()?b64ToBytes(await nativeInvoke('vault_get_or_create_key')):crypto.getRandomValues(new Uint8Array(32));
   sessionKey=await importMasterKey(sessionMasterBytes);
-  state = demoState();
-  localStorage.setItem(VAULT_KEY,JSON.stringify({version:3,device:await wrapMasterKey(deviceSecret,sessionMasterBytes)}));
+  state = initialState;
+  if(!isDesktop())localStorage.setItem(VAULT_KEY,JSON.stringify({version:3,device:await wrapMasterKey(deviceSecret,sessionMasterBytes)}));
   await encryptState();
 }
-async function openVault(deviceSecret) {
-  const vault = JSON.parse(localStorage.getItem(VAULT_KEY));
+async function openVault(deviceSecret, serializedVault = null, persistSchema = true) {
+  const vault = JSON.parse(serializedVault || localStorage.getItem(VAULT_KEY));
+  lastVaultUpdatedAt=vault.updatedAt||null;
+  if(isDesktop()&&vault.version>=4){
+    const storedKey=await nativeInvoke('vault_get_key');
+    if(!storedKey)throw new Error('The operating system no longer has the key for this workspace. Restore an encrypted backup to continue.');
+    sessionMasterBytes=b64ToBytes(storedKey);
+    sessionKey=await importMasterKey(sessionMasterBytes);
+    const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64ToBytes(vault.dataIv)},sessionKey,b64ToBytes(vault.data));
+    state=JSON.parse(dec.decode(plain));
+    if(ensureSchema()&&persistSchema)await encryptState();
+    return;
+  }
   if(vault.version>=3 && vault.device) {
     sessionMasterBytes=await unwrapMasterKey(deviceSecret,vault.device);
     sessionKey=await importMasterKey(sessionMasterBytes);
     const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64ToBytes(vault.dataIv)},sessionKey,b64ToBytes(vault.data));
     state=JSON.parse(dec.decode(plain));
-    if(ensureSchema()) await encryptState();
+    if(ensureSchema()&&persistSchema) await encryptState();
     return;
   }
   if(vault.version>=2) throw new Error('This obsolete demo vault format must be reset.');
@@ -152,6 +178,14 @@ async function openVault(deviceSecret) {
   await encryptState();
 }
 
+async function migrateBrowserVaultToDesktop(serializedVault){
+  const browserKey=await deviceKey();
+  await openVault(browserKey,serializedVault,false);
+  await nativeInvoke('vault_store_key',{key:bytesToB64(sessionMasterBytes)});
+  await encryptState();
+  localStorage.removeItem(VAULT_KEY);localStorage.removeItem(LEGACY_DEVICE_KEY);await deleteDeviceKey();
+}
+
 function ensureUsers() {
   if (Array.isArray(state.users) && state.users.length) return false;
   const first = state.members[0];
@@ -163,7 +197,7 @@ function defaultTaxProfile(person={}) {
 }
 function ensureSchema() {
   let changed=ensureUsers();
-  const defaults={liabilities:[],budgets:[],reviewQueue:[],consents:[],decisions:[],chat:[]};
+  const defaults={liabilities:[],budgets:[],reviewQueue:[],consents:[],decisions:[],chat:[],importBatches:[],transactions:[]};
   Object.entries(defaults).forEach(([key,value])=>{if(!Array.isArray(state[key])){state[key]=value;changed=true;}});
   if(!Array.isArray(state.connections)){state.connections=[{id:'aa',name:'Account Aggregator',description:'Banks, deposits and supported investments',status:'Available',kind:'regulated'},{id:'cas',name:'Mutual fund CAS',description:'CAMS and KFintech consolidated statements',status:'Import file',kind:'file'},{id:'gmail',name:'Gmail statements',description:'Read-only fallback for supported statements',status:'Planned',kind:'oauth'}];changed=true;}
   state.goals=(state.goals||[]).map((g,i)=>{if(g.type)return g;changed=true;return {...g,type:i?'Custom':'Emergency',targetDate:`${new Date().getFullYear()+5}-03-31`,monthly:0,priority:'Important',ownerId:state.members[0]?.id};});
@@ -185,7 +219,7 @@ function canEditRecord(memberId) {
 function updateSessionUI() {
   const user = currentUser();
   const avatar = $('#account-switcher');
-  if (avatar && user) { avatar.textContent = (user.name || 'U')[0].toUpperCase(); avatar.title = `${user.name} · ${user.role}`; }
+  if (avatar && user) { avatar.textContent = (user.name || 'U')[0].toUpperCase(); avatar.title = `${user.name} · ${user.role}`; avatar.setAttribute('aria-label',`${user.name} profile`); }
   if ($('#quick-add')) {
     const showQuick=(canEdit()&&['investments','expenses','goals'].includes(currentView))||(isOwner()&&currentView==='family');
     $('#quick-add').classList.toggle('hidden',!showQuick);
@@ -194,6 +228,17 @@ function updateSessionUI() {
 function notify(message) {
   const el = $('#toast'); el.textContent = message; el.classList.add('show');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+function armAutoLock(){
+  clearTimeout(inactivityTimer);
+  if(sessionKey)inactivityTimer=setTimeout(lockWorkspace,AUTO_LOCK_MS);
+}
+async function lockWorkspace(){
+  if(!sessionKey)return;
+  await saveQueue.catch(()=>{});
+  sessionKey=null;sessionMasterBytes=null;state=null;activeUserId=null;
+  $('#app').classList.add('hidden');$('#lock-screen').classList.remove('hidden');$('#workspace-choice').classList.add('hidden');$('#personal-setup').classList.add('hidden');$('#unlock-actions').classList.remove('hidden');
+  $('#lock-title').textContent='Workspace locked';$('#lock-copy').textContent='Plutus cleared decrypted financial data from this session after inactivity.';$('#lock-error').textContent='';$('#lock-footnote').textContent='Unlocking reads the protected key from this operating system.';
 }
 function member(id) { return state.members.find(x => x.id === id) || { name:'Shared', color:'#88938d' }; }
 function totals() { return calculateTotals(state); }
@@ -227,16 +272,20 @@ function renderDashboard() {
   const t = totals(), score = healthScore(), reserve = state.goals.find(g=>g.type==='Emergency') || {current:0,target:1};
   const inv = allocation(), colors = ['#0071e3','#34c759','#ff9f0a','#ff453a','#af52de','#64d2ff'];
   const reviewCount=(state.reviewQueue||[]).length, underfunded=(state.goals||[]).filter(g=>g.current/g.target<.25).length;
+  const healthReady=state.expenses.length>0&&state.goals.some(g=>g.type==='Emergency');
+  const savingsReady=state.expenses.length>0;
+  const goalPrompt=state.goals.length?`${underfunded} goals need attention`:'Add your first goal';
+  const goalCopy=state.goals.length?'Review contributions and timelines':'Turn a priority into a funding plan';
   $('#content').innerHTML = `
     <section class="hero">
       <div class="hero-main"><p class="eyebrow">FAMILY NET WORTH</p><div class="net-worth">${money(t.netWorth)}</div><div class="delta">${money(t.assets)} assets · ${money(t.debt)} liabilities</div></div>
-      <div class="hero-side"><div class="health-row"><div class="score-ring" style="--score:${score}"><span>${score}</span></div><div><h3>${score >= 75 ? 'Strong foundation' : score >= 50 ? 'Building momentum' : 'Needs attention'}</h3><p>Based on savings, emergency funds<br>and invested assets.</p></div></div><div><div class="range-line"><span>Emergency reserve</span><b>${Math.round(reserve.current/reserve.target*100)}%</b></div><div class="progress"><span style="width:${Math.min(100,reserve.current/reserve.target*100)}%"></span></div></div></div>
+      <div class="hero-side"><div class="health-row"><div class="score-ring" style="--score:${healthReady?score:0}"><span>${healthReady?score:'—'}</span></div><div><h3>${healthReady?(score >= 75 ? 'Strong foundation' : score >= 50 ? 'Building momentum' : 'Needs attention'):'Complete your financial picture'}</h3><p>${healthReady?'Based on savings, emergency funds<br>and invested assets.':'Add expenses and an emergency goal<br>to calculate your health score.'}</p></div></div><div><div class="range-line"><span>Emergency reserve</span><b>${Math.round(reserve.current/reserve.target*100)}%</b></div><div class="progress"><span style="width:${Math.min(100,reserve.current/reserve.target*100)}%"></span></div></div></div>
     </section>
-    <section class="today-strip"><button data-go="imports"><span class="today-icon blue">↓</span><span><b>${reviewCount} items to review</b><small>Confirm imported transactions</small></span><strong>›</strong></button><button data-go="goals"><span class="today-icon orange">◎</span><span><b>${underfunded} goals need attention</b><small>Review contributions and timelines</small></span><strong>›</strong></button><button data-go="decisions"><span class="today-icon purple">↗</span><span><b>Run a decision check</b><small>Compare a purchase, loan or investment</small></span><strong>›</strong></button></section>
+    <section class="today-strip"><button data-go="imports"><span class="today-icon blue">↓</span><span><b>${reviewCount} items to review</b><small>Confirm imported transactions</small></span><strong>›</strong></button><button data-go="goals"><span class="today-icon orange">◎</span><span><b>${goalPrompt}</b><small>${goalCopy}</small></span><strong>›</strong></button><button data-go="decisions"><span class="today-icon purple">↗</span><span><b>Run a decision check</b><small>Compare a purchase, loan or investment</small></span><strong>›</strong></button></section>
     <section class="stat-grid">
       <div class="card stat"><div class="stat-label">Monthly income</div><div class="stat-value">${money(t.income,true)}</div><div class="stat-note">Across ${state.members.length} family members</div></div>
       <div class="card stat"><div class="stat-label">Monthly outflow</div><div class="stat-value">${money(t.expenses,true)}</div><div class="stat-note">Recurring + this month's one-time</div></div>
-      <div class="card stat"><div class="stat-label">Savings rate</div><div class="stat-value ${t.savingsRate >= 20 ? 'positive':''}">${t.savingsRate.toFixed(1)}%</div><div class="stat-note">${money(t.savings)} remaining this month</div></div>
+      <div class="card stat"><div class="stat-label">Savings rate</div><div class="stat-value ${savingsReady&&t.savingsRate >= 20 ? 'positive':''}">${savingsReady?`${t.savingsRate.toFixed(1)}%`:'—'}</div><div class="stat-note">${savingsReady?`${money(t.savings)} remaining this month`:'Add expenses to calculate cash flow'}</div></div>
       <div class="card stat"><div class="stat-label">Monthly investing</div><div class="stat-value">${money(t.contributions,true)}</div><div class="stat-note">Scheduled contributions</div></div>
     </section>
     <section class="grid-wide">
@@ -248,16 +297,20 @@ function renderDashboard() {
 
 function renderInvestments() {
   const t=totals();
+  const metrics=portfolioMetrics(state.investments,state.transactions);
   const alloc=allocation(),top=alloc[0],topPct=t.assets&&top?top[1]/t.assets*100:0,equity=alloc.filter(([k])=>['Stocks','Mutual funds'].includes(k)).reduce((s,x)=>s+x[1],0);
+  const taxReview=state.investments.filter(item=>!item.taxTreatment||item.taxTreatment==='Needs review').length,mappedValue=state.investments.filter(item=>item.goalId).reduce((sum,item)=>sum+Number(item.value||0),0);
+  const portfolioChecks=[...metrics.warnings,taxReview?`${taxReview} holdings need tax-treatment review.`:'',t.assets&&mappedValue<t.assets*.5?`Only ${(mappedValue/t.assets*100).toFixed(0)}% of assets are mapped to financial goals.`:''].filter(Boolean);
   $('#content').innerHTML = `<div class="page-intro"><div><h3>${money(t.netWorth)} net worth</h3><p>Indian household assets, liabilities and portfolio health in one place.</p></div>${canEdit()?'<div class="row"><button class="secondary" data-add="liability">＋ Liability</button><button class="primary" data-add="investment">＋ Investment</button></div>':'<span class="tag">View only</span>'}</div>
-    <section class="stat-grid"><div class="card stat"><div class="stat-label">Gross assets</div><div class="stat-value">${money(t.assets,true)}</div></div><div class="card stat"><div class="stat-label">Liabilities</div><div class="stat-value negative">${money(t.debt,true)}</div></div><div class="card stat"><div class="stat-label">Investment gain</div><div class="stat-value ${t.gain>=0?'positive':'negative'}">${money(t.gain,true)}</div></div><div class="card stat"><div class="stat-label">Monthly investing</div><div class="stat-value">${money(t.contributions,true)}</div></div></section>
-    <section class="insight-grid"><div class="card insight"><span class="insight-icon">◫</span><div><small>LARGEST EXPOSURE</small><h3>${esc(top?.[0]||'None')} · ${topPct.toFixed(0)}%</h3><p>${topPct>40?'Consider whether this concentration matches your risk plan.':'Allocation is reasonably distributed across tracked asset types.'}</p></div></div><div class="card insight"><span class="insight-icon">↗</span><div><small>EQUITY EXPOSURE</small><h3>${t.assets?(equity/t.assets*100).toFixed(0):0}% of assets</h3><p>Includes tracked stocks and mutual funds; add look-through analysis after CAS import.</p></div></div><div class="card insight"><span class="insight-icon">₹</span><div><small>DEBT LOAD</small><h3>${t.assets?(t.debt/t.assets*100).toFixed(0):0}% of assets</h3><p>${t.debt>t.assets*.4?'Debt is material relative to gross assets.':'Debt remains below 40% of tracked assets.'}</p></div></div></section>
+    <section class="stat-grid"><div class="card stat"><div class="stat-label">Gross assets</div><div class="stat-value">${money(t.assets,true)}</div></div><div class="card stat"><div class="stat-label">Absolute return</div><div class="stat-value ${metrics.gain>=0?'positive':'negative'}">${metrics.cost?`${metrics.absoluteReturn.toFixed(1)}%`:'—'}</div><div class="stat-note">${money(metrics.gain)} gain on recorded cost</div></div><div class="card stat"><div class="stat-label">XIRR</div><div class="stat-value ${metrics.moneyWeightedReturn===null?'':metrics.moneyWeightedReturn>=0?'positive':'negative'}">${metrics.moneyWeightedReturn===null?'—':`${metrics.moneyWeightedReturn.toFixed(1)}%`}</div><div class="stat-note">${metrics.moneyWeightedReturn===null?'Add dated transactions to calculate':'Money-weighted annual return'}</div></div><div class="card stat"><div class="stat-label">Monthly investing</div><div class="stat-value">${money(t.contributions,true)}</div></div></section>
+    <section class="insight-grid"><div class="card insight"><span class="insight-icon">◫</span><div><small>LARGEST EXPOSURE</small><h3>${esc(top?.[0]||'None')} · ${topPct.toFixed(0)}%</h3><p>${!t.assets?'Add or import holdings to analyse portfolio concentration.':topPct>40?'Consider whether this concentration matches your risk plan.':'Allocation is reasonably distributed across tracked asset types.'}</p></div></div><div class="card insight"><span class="insight-icon">↗</span><div><small>EQUITY EXPOSURE</small><h3>${t.assets?(equity/t.assets*100).toFixed(0):0}% of assets</h3><p>${t.assets?'Includes tracked stocks and mutual funds; add look-through analysis after CAS import.':'Equity exposure will appear after you add portfolio holdings.'}</p></div></div><div class="card insight"><span class="insight-icon">₹</span><div><small>DEBT LOAD</small><h3>${t.assets?(t.debt/t.assets*100).toFixed(0):0}% of assets</h3><p>${!t.assets&&!t.debt?'Add assets and liabilities to calculate household leverage.':t.debt>t.assets*.4?'Debt is material relative to gross assets.':'Debt remains below 40% of tracked assets.'}</p></div></div></section>
+    ${portfolioChecks.length?`<section class="callout"><b>Portfolio checks</b><br>${portfolioChecks.slice(0,4).map(esc).join('<br>')}</section>`:''}
     <section class="card table-card"><div class="card-head"><div><h3>All investments</h3><p class="card-sub">EPF, PPF, NPS, deposits, gold, property and market investments.</p></div></div>${investmentTable()}</section>
     <section class="card table-card" style="margin-top:18px"><div class="card-head"><div><h3>Liabilities</h3><p class="card-sub">Loans, credit cards and repayment commitments.</p></div></div>${liabilityTable()}</section>`;
 }
 function investmentTable() {
   if(!state.investments.length) return '<div class="empty">No investments yet.</div>';
-  return `<table><thead><tr><th>Investment</th><th>Owner</th><th>Type</th><th>Current value</th><th>Gain</th><th></th></tr></thead><tbody>${state.investments.map(x=>{const m=member(x.memberId);return `<tr><td><b>${esc(x.name)}</b></td><td><span class="member-chip"><i style="background:${m.color}"></i>${esc(m.name)}</span></td><td><span class="tag">${esc(x.type)}</span></td><td><b>${money(x.value)}</b></td><td class="${x.value-x.cost>=0?'positive':'negative'}">${money(x.value-x.cost)}</td><td>${canEditRecord(x.memberId)?`<button class="link-button" data-delete-investment="${x.id}">Delete</button>`:''}</td></tr>`}).join('')}</tbody></table>`;
+  return `<table><thead><tr><th>Investment</th><th>Owner</th><th>Type / goal</th><th>Current value</th><th>Gain</th><th></th></tr></thead><tbody>${state.investments.map(x=>{const m=member(x.memberId),goal=state.goals.find(item=>item.id===x.goalId);return `<tr><td><b>${esc(x.name)}</b><br><span class="card-sub">${esc([x.institution,x.folio].filter(Boolean).join(' · ')||'Institution not recorded')}</span></td><td><span class="member-chip"><i style="background:${m.color}"></i>${esc(m.name)}</span></td><td><span class="tag">${esc(x.type)}</span><br><span class="card-sub">${goal?`Goal: ${esc(goal.name)}`:'Not mapped'}</span></td><td><b>${money(x.value)}</b></td><td class="${x.value-x.cost>=0?'positive':'negative'}">${money(x.value-x.cost)}</td><td>${canEditRecord(x.memberId)?`<button class="link-button" data-delete-investment="${x.id}">Delete</button>`:''}</td></tr>`}).join('')}</tbody></table>`;
 }
 function liabilityTable(){if(!state.liabilities.length)return'<div class="empty">No liabilities recorded.</div>';return `<table><thead><tr><th>Liability</th><th>Borrower</th><th>Balance</th><th>Rate</th><th>Monthly payment</th><th></th></tr></thead><tbody>${state.liabilities.map(x=>{const m=member(x.memberId);return`<tr><td><b>${esc(x.name)}</b><br><span class="card-sub">${esc(x.type)}</span></td><td><span class="member-chip"><i style="background:${m.color}"></i>${esc(m.name)}</span></td><td><b>${money(x.balance)}</b></td><td>${Number(x.rate).toFixed(1)}%</td><td>${money(x.emi)}</td><td>${canEditRecord(x.memberId)?`<button class="link-button" data-delete-liability="${x.id}">Delete</button>`:''}</td></tr>`}).join('')}</tbody></table>`;}
 
@@ -302,7 +355,7 @@ function decisionResult(){
 }
 function renderDecisions(){const d=state.decisionDraft,r=decisionResult(),mode=state.settings.decisionMode||'Home purchase';$('#content').innerHTML=`<div class="page-intro"><div><h3>Decision studio</h3><p>Compare major choices without changing your real financial records.</p></div><span class="tag">Illustrative · before tax</span></div><div class="segmented"><button class="${mode==='Home purchase'?'active':''}" data-decision-mode="Home purchase">Buy vs rent</button><button class="${mode==='Loan prepayment'?'active':''}" data-decision-mode="Loan prepayment">Prepay vs invest</button></div><section class="decision-layout"><div class="card"><div class="form-grid">${mode==='Home purchase'?`<div class="field wide"><label>Home price</label><input type="number" data-decision="homePrice" value="${d.homePrice}"></div><div class="field"><label>Down payment</label><input type="number" data-decision="downPayment" value="${d.downPayment}"></div><div class="field"><label>Current monthly rent</label><input type="number" data-decision="monthlyRent" value="${d.monthlyRent}"></div><div class="field"><label>Loan rate (%)</label><input type="number" step=".1" data-decision="loanRate" value="${d.loanRate}"></div><div class="field"><label>Loan tenure (years)</label><input type="number" data-decision="tenureYears" value="${d.tenureYears}"></div>`:`<div class="field wide"><label>Amount available to prepay</label><input type="number" data-decision="prepayAmount" value="${d.prepayAmount}"></div><div class="field"><label>Loan rate (%)</label><input type="number" step=".1" data-decision="loanRate" value="${d.loanRate}"></div><div class="field"><label>Remaining years</label><input type="number" data-decision="remainingYears" value="${d.remainingYears}"></div>`}<div class="field wide"><label>Expected investment return (%)</label><input type="number" step=".1" data-decision="expectedReturn" value="${d.expectedReturn}"></div></div></div><div class="decision-result"><p class="eyebrow">CURRENT SCENARIO</p><h3>${esc(r.verdict)}</h3>${r.emi?`<p class="decision-emi">Estimated EMI ${money(r.emi)}/month</p>`:''}<div class="scenario-compare"><div><small>${r.left}</small><b>${money(r.leftValue,true)}</b></div><div><small>${r.right}</small><b>${money(r.rightValue,true)}</b></div></div><p>The estimated difference is ${money(r.difference)}. Adjust assumptions to test the downside before deciding.</p><button class="secondary" data-save-decision>Save snapshot</button></div></section><div class="callout" style="margin-top:18px">This comparison omits taxes, maintenance, transaction costs, rent inflation and market sequence risk. Treat it as a discussion aid, not a recommendation.</div>`;}
 
-function renderImports(){const review=state.reviewQueue||[];$('#content').innerHTML=`<div class="page-intro"><div><h3>Bring your financial life together</h3><p>Connected data always enters a review queue before changing the family ledger.</p></div><button class="secondary" data-import-csv>Import expense CSV</button></div><section class="connection-grid">${state.connections.map(c=>`<div class="card connection-card"><div class="connection-logo">${c.id==='aa'?'AA':c.id==='cas'?'MF':'G'}</div><div><h3>${esc(c.name)}</h3><p>${esc(c.description)}</p></div>${c.id==='aa'?'<button class="secondary" data-connect-aa>Explore connection</button>':c.id==='cas'?'<button class="secondary" data-import-investments>Choose file</button>':'<span class="tag">Planned fallback</span>'}</div>`).join('')}</section><section class="card table-card" style="margin-top:18px"><div class="card-head"><div><h3>Review queue</h3><p class="card-sub">Confirm category and member before posting imported activity.</p></div><span class="tag">${review.length} pending</span></div>${review.length?`<table><thead><tr><th>Date</th><th>Description</th><th>Member</th><th>Suggested category</th><th>Confidence</th><th></th></tr></thead><tbody>${review.map(x=>`<tr><td>${esc(x.date)}</td><td><b>${esc(x.description)}</b><br><span class="card-sub">${money(x.amount)}</span></td><td>${esc(member(x.memberId).name)}</td><td><span class="tag">${esc(x.category)}</span></td><td>${x.confidence}%</td><td><div class="row"><button class="link-button" data-approve-import="${x.id}">Approve</button><button class="link-button" data-dismiss-import="${x.id}">Dismiss</button></div></td></tr>`).join('')}</tbody></table>`:'<div class="empty">Everything is reconciled.</div>'}</section>`;}
+function renderImports(){const review=state.reviewQueue||[],latest=[...(state.importBatches||[])].reverse().find(x=>x.type==='investments'&&x.status==='committed');const recent=latest?`<div class="permission-note" style="margin-top:18px"><div class="row" style="justify-content:space-between"><span><b>${latest.count} holdings imported</b> from ${esc(latest.fileName)} · ${new Date(latest.createdAt).toLocaleString()}</span><button class="secondary" data-undo-investment-import="${latest.id}">Undo import</button></div></div>`:'';$('#content').innerHTML=`<div class="page-intro"><div><h3>Bring your financial life together</h3><p>Connected data always enters a review queue before changing the family ledger.</p></div><button class="secondary" data-import-csv>Import expense CSV</button></div><section class="connection-grid">${state.connections.map(c=>`<div class="card connection-card"><div class="connection-logo">${c.id==='aa'?'AA':c.id==='cas'?'MF':'G'}</div><div><h3>${esc(c.name)}</h3><p>${esc(c.description)}</p></div>${c.id==='aa'?'<button class="secondary" data-connect-aa>Explore connection</button>':c.id==='cas'?'<button class="secondary" data-import-investments>Choose file</button>':'<span class="tag">Planned fallback</span>'}</div>`).join('')}</section>${recent}<section class="card table-card" style="margin-top:18px"><div class="card-head"><div><h3>Review queue</h3><p class="card-sub">Confirm category and member before posting imported activity.</p></div><span class="tag">${review.length} pending</span></div>${review.length?`<table><thead><tr><th>Date</th><th>Description</th><th>Member</th><th>Suggested category</th><th>Confidence</th><th></th></tr></thead><tbody>${review.map(x=>`<tr><td>${esc(x.date)}</td><td><b>${esc(x.description)}</b><br><span class="card-sub">${money(x.amount)}</span></td><td>${esc(member(x.memberId).name)}</td><td><span class="tag">${esc(x.category)}</span></td><td>${x.confidence}%</td><td><div class="row"><button class="link-button" data-approve-import="${x.id}">Approve</button><button class="link-button" data-dismiss-import="${x.id}">Dismiss</button></div></td></tr>`).join('')}</tbody></table>`:'<div class="empty">Everything is reconciled.</div>'}</section>`;}
 
 function retirementProjection() {
   const t=totals();
@@ -341,13 +394,16 @@ function answerQuestion(q) {
 }
 
 function renderSecurity() {
-  const vault=JSON.parse(localStorage.getItem(VAULT_KEY)||'{}');
-  const accounts = state.users.map(u=>{const m=member(u.memberId);return `<div class="account-row"><div class="account-identity"><div class="member-avatar" style="background:${m.color}">${esc((u.name||'U')[0])}</div><div><h4>${esc(u.name)}</h4><p>${esc(u.role)} demo profile</p></div></div><span class="tag">${u.id===activeUserId?'Current':'Available'}</span></div>`}).join('');
+  const demo=state.settings.demo!==false;
+  const accounts = state.users.map(u=>{const m=member(u.memberId);return `<div class="account-row"><div class="account-identity"><div class="member-avatar" style="background:${m.color}">${esc((u.name||'U')[0])}</div><div><h4>${esc(u.name)}</h4><p>${esc(u.role)} ${demo?'demo profile':'access'}</p></div></div><span class="tag">${u.id===activeUserId?'Current':'Available'}</span></div>`}).join('');
+  const runtime=isDesktop()?'<div class="security-row"><div><h4>Plutus Desktop</h4><p>This workspace runs in the installed application on this computer.</p></div><span class="tag">Installed</span></div>':'';
   $('#content').innerHTML=`<div class="page-intro"><div><h3>Your data stays under your control</h3><p>This MVP has no analytics, advertising, Gmail connection or cloud AI.</p></div></div>
-  <section class="card owner-only"><div class="card-head"><div><h3>Demo profiles</h3><p class="card-sub">Switch roles instantly while testing shared-family workflows</p></div></div><div class="permission-note">Profiles are available immediately in this browser. Owners control workspace settings. Partners can manage household records. Contributors manage only their own data.</div><div class="account-list">${accounts}</div></section>
+  <section class="card owner-only"><div class="card-head"><div><h3>${demo?'Demo profiles':'Workspace access'}</h3><p class="card-sub">${demo?'Switch roles instantly while testing shared-family workflows':'People who can use this private workspace'}</p></div></div><div class="permission-note">Owners control workspace settings. Partners can manage household records. Contributors manage only their own data.</div><div class="account-list">${accounts}</div></section>
   <section class="card consent-card" style="margin-top:18px"><div class="card-head"><div><h3>Consent centre</h3><p class="card-sub">Review every institution connection and what it may access</p></div><button class="secondary" data-go="imports">Manage connections</button></div>${state.consents.length?state.consents.map(c=>`<div class="security-row"><div><h4>${esc(c.provider)}</h4><p>${esc(c.scope)} · Expires ${esc(c.expires)}</p></div><span class="tag">${esc(c.status)}</span></div>`).join(''):'<div class="permission-note">No active data-sharing consents. Account Aggregator and statement imports remain disconnected until you explicitly connect them.</div>'}</section>
-  <section class="grid-2" style="margin-top:18px"><div class="card"><div class="card-head"><div><h3>Local data protection</h3><p class="card-sub">Controls active in this browser</p></div></div><div class="security-list"><div class="security-row"><div><h4>AES-GCM encryption</h4><p>Financial records are stored as one encrypted local workspace.</p></div><span class="tag">Active</span></div><div class="security-row"><div><h4>Network access</h4><p>Financial records remain in this browser.</p></div><span class="tag">Local</span></div><div class="security-row"><div><h4>Last saved</h4><p>${vault.updatedAt?new Date(vault.updatedAt).toLocaleString():'Not available'}</p></div></div></div></div>
-  <div class="card"><div class="card-head"><div><h3>Demo controls</h3><p class="card-sub">Manage this browser's temporary workspace</p></div></div><div class="security-list"><div class="security-row"><div><h4>Switch profile</h4><p>Explore another available demo role.</p></div><button class="secondary" data-switch-user>Switch</button></div>${isOwner()?`<div class="security-row"><div><h4>Reset demo data</h4><p>Delete this browser's Plutus workspace and start fresh.</p></div><button class="danger" data-delete-vault>Reset</button></div>`:''}</div></div></section>`;
+  <section class="grid-2" style="margin-top:18px"><div class="card"><div class="card-head"><div><h3>Local data protection</h3><p class="card-sub">Controls active on this device</p></div></div><div class="security-list">${runtime}<div class="security-row"><div><h4>AES-GCM encryption</h4><p>Financial records are stored as one encrypted local workspace.</p></div><span class="tag">Active</span></div>${isDesktop()?'<div class="security-row"><div><h4>Operating-system key protection</h4><p>The vault key is held by Keychain on macOS or Credential Manager on Windows.</p></div><span class="tag">Active</span></div><div class="security-row"><div><h4>SQLite integrity</h4><p>The local database is checked when this screen opens.</p></div><span id="integrity-status" class="tag">Checking</span></div>':''}<div class="security-row"><div><h4>Network access</h4><p>Financial records remain in ${isDesktop()?'this desktop application':'this browser'}.</p></div><span class="tag">Local</span></div><div class="security-row"><div><h4>Last saved</h4><p>${lastVaultUpdatedAt?new Date(lastVaultUpdatedAt).toLocaleString():'Not available'}</p></div></div></div></div>
+  <div class="card"><div class="card-head"><div><h3>${demo?'Demo controls':'Workspace controls'}</h3><p class="card-sub">Manage this device's encrypted workspace</p></div></div><div class="security-list"><div class="security-row"><div><h4>Lock now</h4><p>Clear decrypted data from this session immediately.</p></div><button class="secondary" data-lock-vault>Lock</button></div>${demo?'<div class="security-row"><div><h4>Switch profile</h4><p>Explore another available demo role.</p></div><button class="secondary" data-switch-user>Switch</button></div>':''}${isOwner()?`<div class="security-row"><div><h4>Reset workspace</h4><p>Delete this device's Plutus workspace and start fresh.</p></div><button class="danger" data-delete-vault>Reset</button></div>`:''}</div></div></section>
+  <section class="card" style="margin-top:18px"><div class="card-head"><div><h3>Encrypted backup</h3><p class="card-sub">Create a portable backup that can be restored on another device</p></div><div class="row"><button class="secondary" data-restore-vault>Restore backup</button><button class="primary" data-export-vault>Create backup</button></div></div><div class="permission-note">Backups are encrypted with a separate passphrase. Last backup: ${state.settings.lastBackupAt?new Date(state.settings.lastBackupAt).toLocaleString():'Never'}.</div></section>`;
+  if(isDesktop())nativeInvoke('vault_integrity').then(result=>{$('#integrity-status').textContent=result==='ok'?'Healthy':'Needs attention';}).catch(()=>{$('#integrity-status').textContent='Check failed';});
 }
 
 function drawDonut(canvas, values, colors) {
@@ -358,12 +414,13 @@ function drawDonut(canvas, values, colors) {
 }
 
 function memberOptions(){const allowed=isOwner()?state.members:state.members.filter(m=>m.id===currentUser()?.memberId);return allowed.map(m=>`<option value="${m.id}">${esc(m.name)}</option>`).join('')}
+function goalOptions(){return `<option value="">Not mapped to a goal</option>${state.goals.map(goal=>`<option value="${goal.id}">${esc(goal.name)}</option>`).join('')}`;}
 function openModal(type) {
   if (['investment','expense','liability','goal'].includes(type) && !canEdit()) return;
   if (type==='member' && !isOwner()) return;
   const modal=$('#modal'), body=$('#modal-body');
   $('#modal-kicker').textContent='NEW RECORD';
-  if(type==='investment') { $('#modal-title').textContent='Add an investment'; body.innerHTML=`<div class="form-grid"><div class="field wide"><label>Investment name</label><input id="f-name" required placeholder="e.g. Nifty 50 index fund"></div><div class="field"><label>Owner</label><select id="f-member">${memberOptions()}</select></div><div class="field"><label>Type</label><select id="f-type"><option>Mutual funds</option><option>Stocks</option><option>EPF</option><option>PPF</option><option>NPS</option><option>Fixed deposit</option><option>Bonds</option><option>SGB / Gold</option><option>Property</option><option>ESOP / RSU</option><option>Cash</option><option>Other</option></select></div><div class="field"><label>Current value</label><input id="f-value" type="number" min="0" required></div><div class="field"><label>Amount invested</label><input id="f-cost" type="number" min="0" required></div><div class="field"><label>Monthly contribution</label><input id="f-monthly" type="number" min="0" value="0"></div><div class="field"><label>Liquidity</label><select id="f-liquidity"><option>Anytime</option><option>Within a week</option><option>Locked / restricted</option><option>Illiquid</option></select></div><div class="field wide"><label>Tax treatment</label><select id="f-tax"><option>Taxable</option><option>Tax deferred</option><option>Tax exempt</option><option>Needs review</option></select></div></div><div class="modal-actions"><button class="ghost" type="button" data-close-modal>Cancel</button><button class="primary" type="button" data-save-investment>Save investment</button></div>`; }
+  if(type==='investment') { $('#modal-title').textContent='Add an investment'; body.innerHTML=`<div class="form-grid"><div class="field wide"><label>Investment name</label><input id="f-name" required placeholder="e.g. Nifty 50 index fund"></div><div class="field"><label>Owner</label><select id="f-member">${memberOptions()}</select></div><div class="field"><label>Type</label><select id="f-type"><option>Mutual funds</option><option>Stocks</option><option>EPF</option><option>PPF</option><option>NPS</option><option>Fixed deposit</option><option>Bonds</option><option>SGB / Gold</option><option>Property</option><option>ESOP / RSU</option><option>Cash</option><option>Other</option></select></div><div class="field"><label>Current value</label><input id="f-value" type="number" min="0" required></div><div class="field"><label>Amount invested</label><input id="f-cost" type="number" min="0" required></div><div class="field"><label>Monthly contribution</label><input id="f-monthly" type="number" min="0" value="0"></div><div class="field"><label>Quantity / units</label><input id="f-quantity" type="number" min="0" step="any"></div><div class="field"><label>Current unit price</label><input id="f-price" type="number" min="0" step="any"></div><div class="field"><label>Purchase date</label><input id="f-purchase-date" type="date"></div><div class="field"><label>Institution</label><input id="f-institution" placeholder="e.g. CAMS or broker"></div><div class="field"><label>Folio / account</label><input id="f-folio" autocomplete="off"></div><div class="field"><label>Goal mapping</label><select id="f-goal">${goalOptions()}</select></div><div class="field"><label>Liquidity</label><select id="f-liquidity"><option>Anytime</option><option>Within a week</option><option>Locked / restricted</option><option>Illiquid</option></select></div><div class="field wide"><label>Tax treatment</label><select id="f-tax"><option>Taxable</option><option>Tax deferred</option><option>Tax exempt</option><option>Needs review</option></select></div></div><div class="modal-actions"><button class="ghost" type="button" data-close-modal>Cancel</button><button class="primary" type="button" data-save-investment>Save investment</button></div>`; }
   if(type==='expense') { $('#modal-title').textContent='Add an expense'; body.innerHTML=`<div class="form-grid"><div class="field wide"><label>Description</label><input id="f-description" required placeholder="e.g. Home internet"></div><div class="field"><label>Family member</label><select id="f-member">${memberOptions()}</select></div><div class="field"><label>Category</label><select id="f-category"><option>Housing</option><option>Food</option><option>Dining</option><option>Transport</option><option>Education</option><option>Healthcare</option><option>Insurance</option><option>Utilities</option><option>Entertainment</option><option>Other</option></select></div><div class="field"><label>Amount</label><input id="f-amount" type="number" min="0" required></div><div class="field"><label>Date</label><input id="f-date" type="date" value="${new Date().toISOString().slice(0,10)}" required></div><div class="field wide"><label>Frequency</label><select id="f-recurring"><option>One-time</option><option>Monthly</option></select></div></div><div class="modal-actions"><button class="ghost" type="button" data-close-modal>Cancel</button><button class="primary" type="button" data-save-expense>Save expense</button></div>`; }
   if(type==='member') { $('#modal-title').textContent='Add a family member'; body.innerHTML=`<div class="form-grid"><div class="field wide"><label>Name</label><input id="f-name" required></div><div class="field"><label>Role</label><select id="f-role"><option>Partner</option><option>Dependent</option><option>Parent</option><option>Other</option></select></div><div class="field"><label>Monthly income</label><input id="f-income" type="number" min="0" value="0"></div></div><div class="modal-actions"><button class="ghost" type="button" data-close-modal>Cancel</button><button class="primary" type="button" data-save-member>Save member</button></div>`; }
   if(type==='liability'){ $('#modal-title').textContent='Add a liability'; body.innerHTML=`<div class="form-grid"><div class="field wide"><label>Name</label><input id="f-liability-name" required placeholder="e.g. Home loan"></div><div class="field"><label>Borrower</label><select id="f-member">${memberOptions()}</select></div><div class="field"><label>Type</label><select id="f-liability-type"><option>Home loan</option><option>Vehicle loan</option><option>Education loan</option><option>Personal loan</option><option>Credit card</option><option>Other</option></select></div><div class="field"><label>Outstanding balance</label><input id="f-liability-balance" type="number" min="0" required></div><div class="field"><label>Interest rate (%)</label><input id="f-liability-rate" type="number" min="0" step=".1" required></div><div class="field"><label>Monthly payment</label><input id="f-liability-emi" type="number" min="0" required></div><div class="field"><label>Expected end date</label><input id="f-liability-end" type="date"></div></div><div class="modal-actions"><button class="ghost" type="button" data-close-modal>Cancel</button><button class="primary" type="button" data-save-liability>Save liability</button></div>`; }
@@ -392,7 +449,7 @@ document.addEventListener('click', async e => {
   if(e.target.closest('[data-close-modal]')) { $('#modal').close(); return; }
   const go=e.target.closest('[data-go]'); if(go) return setView(go.dataset.go);
   const add=e.target.closest('[data-add]'); if(add) return openModal(add.dataset.add);
-  if(e.target.closest('[data-save-investment]')) { if(!canEdit()||!valid(['f-name','f-value','f-cost']))return; const ownerId=$('#f-member').value;if(!canEditRecord(ownerId))return notify('You can add records only for your own profile'); state.investments.push({id:uid(),memberId:ownerId,name:$('#f-name').value.trim(),type:$('#f-type').value,value:+$('#f-value').value,cost:+$('#f-cost').value,monthly:+$('#f-monthly').value,liquidity:$('#f-liquidity').value,taxTreatment:$('#f-tax').value}); $('#modal').close(); return saveAndRender('Investment saved'); }
+  if(e.target.closest('[data-save-investment]')) { if(!canEdit()||!valid(['f-name','f-value','f-cost']))return; const ownerId=$('#f-member').value;if(!canEditRecord(ownerId))return notify('You can add records only for your own profile'); const investment={id:uid(),memberId:ownerId,name:$('#f-name').value.trim(),type:$('#f-type').value,value:+$('#f-value').value,cost:+$('#f-cost').value,monthly:+$('#f-monthly').value,quantity:+$('#f-quantity').value||0,price:+$('#f-price').value||0,purchaseDate:$('#f-purchase-date').value,institution:$('#f-institution').value.trim(),folio:$('#f-folio').value.trim(),goalId:$('#f-goal').value,liquidity:$('#f-liquidity').value,taxTreatment:$('#f-tax').value};state.investments.push(investment);if(investment.cost>0&&investment.purchaseDate)state.transactions.push({id:uid(),investmentId:investment.id,date:investment.purchaseDate,kind:'buy',amount:investment.cost,quantity:investment.quantity,price:investment.price,source:'Manual entry'}); $('#modal').close(); return saveAndRender('Investment saved'); }
   if(e.target.closest('[data-save-expense]')) { if(!canEdit()||!valid(['f-description','f-amount','f-date']))return; const ownerId=$('#f-member').value;if(!canEditRecord(ownerId))return notify('You can add records only for your own profile'); state.expenses.push({id:uid(),memberId:ownerId,description:$('#f-description').value.trim(),category:$('#f-category').value,amount:+$('#f-amount').value,date:$('#f-date').value,recurring:$('#f-recurring').value}); $('#modal').close(); return saveAndRender('Expense saved'); }
   if(e.target.closest('[data-save-member]')) { if(!isOwner()||!valid(['f-name','f-income']))return; const colors=['#0071e3','#34c759','#ff9f0a','#af52de','#ff453a','#64d2ff']; state.members.push({id:uid(),name:$('#f-name').value.trim(),role:$('#f-role').value,income:+$('#f-income').value,color:colors[state.members.length%colors.length]}); $('#modal').close(); return saveAndRender('Family member saved'); }
   if(e.target.closest('[data-save-liability]')){if(!canEdit()||!valid(['f-liability-name','f-liability-balance','f-liability-rate','f-liability-emi']))return;const memberId=$('#f-member').value;if(!canEditRecord(memberId))return;state.liabilities.push({id:uid(),memberId,name:$('#f-liability-name').value.trim(),type:$('#f-liability-type').value,balance:+$('#f-liability-balance').value,rate:+$('#f-liability-rate').value,emi:+$('#f-liability-emi').value,endDate:$('#f-liability-end').value});$('#modal').close();return saveAndRender('Liability saved');}
@@ -423,10 +480,25 @@ document.addEventListener('click', async e => {
   }
   if(e.target.closest('[data-import-csv]')) importCsv();
   if(e.target.closest('[data-import-investments]')) importInvestmentCsv();
+  if(e.target.closest('[data-confirm-investment-import]')){
+    const batch=pendingInvestmentImport;if(!batch||!batch.records.length)return;
+    const recordIds=[],updates=[];
+    batch.records.forEach(record=>{if(record.existingId){const existing=state.investments.find(x=>x.id===record.existingId);if(existing){updates.push({id:existing.id,before:{...existing}});Object.assign(existing,{...record,id:existing.id,existingId:undefined,importBatchId:batch.id});}}else{state.investments.push({...record,importBatchId:batch.id});recordIds.push(record.id);}});
+    batch.records.forEach(record=>{if(record.cost>0&&record.purchaseDate&&!state.transactions.some(item=>item.investmentId===(record.existingId||record.id)&&item.date===record.purchaseDate&&item.kind==='buy'))state.transactions.push({id:uid(),investmentId:record.existingId||record.id,date:record.purchaseDate,kind:'buy',amount:record.cost,quantity:record.quantity,price:record.price,source:'Portfolio import',importBatchId:batch.id});});
+    state.importBatches.push({id:batch.id,type:'investments',fileName:batch.fileName,count:batch.records.length,recordIds,updates,createdAt:batch.createdAt,status:'committed'});
+    pendingInvestmentImport=null;$('#modal').close();currentView='investments';return saveAndRender(`${batch.records.length} holdings imported`);
+  }
+  const undoImport=e.target.closest('[data-undo-investment-import]');
+  if(undoImport){const batch=state.importBatches.find(x=>x.id===undoImport.dataset.undoInvestmentImport&&x.status==='committed');if(!batch)return;if(confirm(`Undo the ${batch.count} holdings reconciled from ${batch.fileName}?`)){const ids=new Set(batch.recordIds||[]);state.investments=state.investments.filter(x=>!ids.has(x.id));(batch.updates||[]).forEach(update=>{const index=state.investments.findIndex(x=>x.id===update.id);if(index>=0)state.investments[index]=update.before;});state.transactions=state.transactions.filter(item=>item.importBatchId!==batch.id);batch.status='undone';batch.undoneAt=new Date().toISOString();return saveAndRender('Portfolio import undone');}}
   if(e.target.closest('[data-connect-aa]')) showConnectionInfo();
+  if(e.target.closest('[data-export-vault]'))openBackupExportModal();
+  if(e.target.closest('[data-create-backup]'))return createPortableBackup();
+  if(e.target.closest('[data-restore-vault]'))chooseBackupForRestore();
+  if(e.target.closest('[data-confirm-restore]'))return restorePortableBackup();
   const assistantMode=e.target.closest('[data-assistant-mode]'); if(assistantMode){state.settings.assistantMode=assistantMode.dataset.assistantMode;await encryptState();return renderAssistant();}
   if(e.target.closest('[data-switch-user]')) openAccountSwitcher();
-  if(e.target.closest('[data-delete-vault]')&&confirm('Reset this browser\'s Plutus demo data and start fresh?')) { localStorage.removeItem(VAULT_KEY);localStorage.removeItem(LEGACY_DEVICE_KEY);await deleteDeviceKey();location.reload(); }
+  if(e.target.closest('[data-lock-vault]'))return lockWorkspace();
+  if(e.target.closest('[data-delete-vault]')&&confirm('Delete this device\'s Plutus workspace and start fresh?')) { if(isDesktop())await nativeInvoke('vault_delete');localStorage.removeItem(VAULT_KEY);localStorage.removeItem(LEGACY_DEVICE_KEY);await deleteDeviceKey();location.reload(); }
 });
 document.addEventListener('input', async e=>{
   if(e.target.dataset.plan) { state.planner[e.target.dataset.plan]=+e.target.value; await encryptState(); renderPlanner(); }
@@ -446,26 +518,165 @@ function selectMember(memberName) {
   return state.members.find(x=>x.name.toLowerCase()===String(memberName).toLowerCase())||state.members[0];
 }
 function importCsv() { if(!canEdit())return; const input=document.createElement('input'); input.type='file';input.accept='.csv';input.onchange=async()=>{const rows=parseCsv(await input.files[0].text());let added=0;for(const [date,description,amount,category,memberName,frequency] of rows.slice(1)){const mem=selectMember(memberName);if(date&&description&&!isNaN(+amount)){state.reviewQueue.push({id:uid(),memberId:mem.id,description,category:category||'Other',amount:Math.abs(+amount),date,recurring:frequency==='Monthly'?'Monthly':'One-time',confidence:100,status:'Review'});added++;}}await saveAndRender(`${added} expenses added to the review queue`);};input.click(); }
-function importInvestmentCsv(){if(!canEdit())return;const input=document.createElement('input');input.type='file';input.accept='.csv';input.onchange=async()=>{const rows=parseCsv(await input.files[0].text());let added=0;for(const [ownerName,name,type,value,cost,monthly] of rows.slice(1)){const mem=selectMember(ownerName);if(name&&!isNaN(+value)){state.investments.push({id:uid(),memberId:mem.id,name,type:type||'Other',value:+value,cost:+cost||+value,monthly:+monthly||0});added++;}}await saveAndRender(`${added} investments imported`);};input.click();}
-function showLoading(){ $('#app').classList.add('hidden');$('#lock-screen').classList.remove('hidden');$('#lock-title').textContent='Opening your demo workspace';$('#lock-copy').textContent="Plutus keeps this browser's demo records encrypted and opens them automatically.";$('#lock-error').textContent=''; }
+async function importInvestmentCsv(){
+  if(!canEdit())return;
+  if(isDesktop()){
+    const selected=await nativeInvoke('open_portfolio_file');
+    if(selected)await processInvestmentFile({name:selected.name,text:async()=>selected.contents});
+    return;
+  }
+  const input=document.createElement('input');input.type='file';input.accept='.csv,text/csv';
+  input.onchange=async()=>{const file=input.files?.[0];if(file)await processInvestmentFile(file);};
+  input.click();
+}
+
+async function processInvestmentFile(file){
+    const rows=parseCsv(await file.text());
+    if(rows.length<2)return notify('The portfolio file has no holdings to import');
+    const headers=rows[0].map(x=>String(x).trim().toLowerCase());
+    const column=name=>headers.indexOf(name);
+    const read=(row,name)=>column(name)>=0?String(row[column(name)]??'').trim():'';
+    const records=[],errors=[];
+    rows.slice(1).forEach((row,index)=>{
+      const line=index+2,ownerName=read(row,'owner'),name=read(row,'name'),type=read(row,'type')||'Other';
+      const value=Number(read(row,'value')),costText=read(row,'cost'),monthlyText=read(row,'monthly');
+      const matchedOwner=ownerName?state.members.find(x=>x.name.toLowerCase()===ownerName.toLowerCase()):null;
+      if(ownerName&&!matchedOwner)return errors.push(`Row ${line}: owner ${ownerName} is not in this workspace.`);
+      const mem=matchedOwner||selectMember(ownerName),institution=read(row,'institution'),folio=read(row,'folio');
+      if(!name)return errors.push(`Row ${line}: investment name is required.`);
+      if(!Number.isFinite(value)||value<0)return errors.push(`Row ${line}: current value must be a positive number.`);
+      const existing=state.investments.find(x=>x.memberId===mem.id&&((folio&&x.folio===folio&&x.institution===institution)||(x.name.toLowerCase()===name.toLowerCase()&&String(x.institution||'').toLowerCase()===institution.toLowerCase())));
+      records.push({id:existing?.id||uid(),existingId:existing?.id||null,memberId:mem.id,name,type,value,cost:costText===''?value:Math.max(0,Number(costText)||0),monthly:Math.max(0,Number(monthlyText)||0),institution,folio,quantity:Math.max(0,Number(read(row,'quantity'))||0),price:Math.max(0,Number(read(row,'price'))||0),purchaseDate:read(row,'purchase_date'),goalId:state.goals.find(goal=>goal.name.toLowerCase()===read(row,'goal').toLowerCase())?.id||existing?.goalId||'',asOfDate:read(row,'asof')||new Date().toISOString().slice(0,10),source:'CSV import'});
+    });
+    pendingInvestmentImport={id:uid(),fileName:file.name,records,errors,createdAt:new Date().toISOString()};
+    openInvestmentImportReview();
+}
+
+function openInvestmentImportReview(){
+  const batch=pendingInvestmentImport;if(!batch)return;
+  $('#modal-kicker').textContent='REVIEW IMPORT';$('#modal-title').textContent='Confirm portfolio holdings';
+  const rows=batch.records.slice(0,10).map(x=>`<tr><td><b>${esc(x.name)}</b><br><span class="card-sub">${esc(member(x.memberId).name)}</span></td><td><span class="tag">${x.existingId?'Update':'New'}</span> ${esc(x.type)}</td><td>${money(x.value)}</td></tr>`).join('');
+  const errors=batch.errors.length?`<div class="permission-note"><b>${batch.errors.length} rows need attention and will not be imported.</b><ul>${batch.errors.slice(0,6).map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:'';
+  $('#modal-body').innerHTML=`<p class="card-sub">${esc(batch.fileName)} · ${batch.records.length} valid holdings · ${batch.records.filter(x=>x.existingId).length} updates</p>${errors}<div class="import-preview"><table><thead><tr><th>Holding</th><th>Reconciliation</th><th>Current value</th></tr></thead><tbody>${rows}</tbody></table>${batch.records.length>10?`<p class="fine-print">And ${batch.records.length-10} more holdings.</p>`:''}</div><div class="modal-actions"><button class="ghost" type="button" data-close-modal>Cancel</button><button class="primary" type="button" data-confirm-investment-import ${batch.records.length?'':'disabled'}>Reconcile ${batch.records.length} holdings</button></div>`;
+  $('#modal').showModal();
+}
+
+async function deriveBackupKey(passphrase,salt){
+  const material=await crypto.subtle.importKey('raw',enc.encode(passphrase),'PBKDF2',false,['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:310000,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+}
+
+function openBackupExportModal(){
+  $('#modal-kicker').textContent='PORTABLE BACKUP';$('#modal-title').textContent='Create an encrypted backup';
+  $('#modal-body').innerHTML=`<div class="permission-note">Choose a separate backup passphrase. Plutus cannot recover it, and the backup cannot be opened without it.</div><div class="form-grid" style="margin-top:18px"><div class="field wide"><label for="backup-passphrase">Backup passphrase</label><input id="backup-passphrase" type="password" minlength="10" autocomplete="new-password" required></div><div class="field wide"><label for="backup-confirm">Confirm passphrase</label><input id="backup-confirm" type="password" minlength="10" autocomplete="new-password" required></div></div><p id="backup-error" class="error" role="alert"></p><div class="modal-actions"><button class="ghost" type="button" data-close-modal>Cancel</button><button class="primary" type="button" data-create-backup>Save encrypted backup</button></div>`;
+  $('#modal').showModal();$('#backup-passphrase').focus();
+}
+
+async function createPortableBackup(){
+  const pass=$('#backup-passphrase').value,confirmPass=$('#backup-confirm').value,error=$('#backup-error');
+  if(pass.length<10){error.textContent='Use at least 10 characters for the backup passphrase.';return;}
+  if(pass!==confirmPass){error.textContent='The passphrases do not match.';return;}
+  const createdAt=new Date().toISOString(),previousBackupAt=state.settings.lastBackupAt;state.settings.lastBackupAt=createdAt;
+  const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12)),key=await deriveBackupKey(pass,salt);
+  const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(state)));
+  const backup={format:'plutus-encrypted-backup',version:1,kdf:{name:'PBKDF2',hash:'SHA-256',iterations:310000,salt:bytesToB64(salt)},cipher:{name:'AES-GCM',iv:bytesToB64(iv)},createdAt,data:bytesToB64(new Uint8Array(encrypted))};
+  const safe=(state.settings.familyName||'plutus').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'plutus';
+  const fileName=`${safe}-${createdAt.slice(0,10)}.plutusvault`,contents=JSON.stringify(backup,null,2);
+  if(isDesktop()){
+    let saved=false;try{saved=await nativeInvoke('save_backup_file',{fileName,contents});}catch(problem){state.settings.lastBackupAt=previousBackupAt;error.textContent=`Backup could not be saved: ${problem}`;return;}
+    if(!saved){state.settings.lastBackupAt=previousBackupAt;return;}
+  }else{
+    const blob=new Blob([contents],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');
+    link.href=url;link.download=fileName;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  await encryptState();
+  $('#modal').close();notify('Encrypted backup created');if(currentView==='security')renderSecurity();
+}
+
+async function chooseBackupForRestore(){
+  if(isDesktop()){
+    let selected;try{selected=await nativeInvoke('open_backup_file');}catch(problem){notify(`Backup could not be opened: ${problem}`);return;}
+    if(!selected)return;
+    pendingRestoreFile={name:selected.name,text:async()=>selected.contents};
+    return openBackupRestoreModal();
+  }
+  const input=document.createElement('input');input.type='file';input.accept='.plutusvault,application/json';
+  input.onchange=()=>{pendingRestoreFile=input.files?.[0]||null;if(pendingRestoreFile)openBackupRestoreModal();};
+  input.click();
+}
+
+function openBackupRestoreModal(){
+  $('#modal-kicker').textContent='RESTORE BACKUP';$('#modal-title').textContent='Unlock encrypted backup';$('#modal-body').innerHTML=`<div class="permission-note">Restoring ${esc(pendingRestoreFile.name)} will replace the workspace currently open on this device after the backup is verified.</div><div class="field" style="margin-top:18px"><label for="restore-passphrase">Backup passphrase</label><input id="restore-passphrase" type="password" autocomplete="current-password" required></div><p id="backup-error" class="error" role="alert"></p><div class="modal-actions"><button class="ghost" type="button" data-close-modal>Cancel</button><button class="primary" type="button" data-confirm-restore>Verify and restore</button></div>`;$('#modal').showModal();$('#restore-passphrase').focus();
+}
+
+async function restorePortableBackup(){
+  const error=$('#backup-error');
+  try{
+    if(!pendingRestoreFile)throw new Error('Choose a backup file first.');
+    const backup=JSON.parse(await pendingRestoreFile.text());
+    if(backup.format!=='plutus-encrypted-backup'||backup.version!==1||!backup.data)throw new Error('This is not a supported Plutus backup.');
+    const pass=$('#restore-passphrase').value;if(!pass)throw new Error('Enter the backup passphrase.');
+    const key=await deriveBackupKey(pass,b64ToBytes(backup.kdf.salt));
+    const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64ToBytes(backup.cipher.iv)},key,b64ToBytes(backup.data));
+    const restored=JSON.parse(dec.decode(plain));
+    if(!restored||!Array.isArray(restored.members)||!Array.isArray(restored.investments)||!restored.settings)throw new Error('The backup does not contain a valid Plutus workspace.');
+    if(sessionKey){state=restored;ensureSchema();await encryptState();}else{await createVault(firstRunDeviceKey,restored);ensureSchema();}
+    activeUserId=(state.users.find(x=>x.role==='Owner')||state.users[0]).id;pendingRestoreFile=null;$('#modal').close();$('#lock-screen').classList.add('hidden');$('#app').classList.remove('hidden');setView('dashboard');notify('Encrypted backup restored');
+  }catch(problem){error.textContent=problem.name==='OperationError'?'The passphrase is incorrect or this backup is damaged.':problem.message;}
+}
+function showLoading(){ $('#app').classList.add('hidden');$('#lock-screen').classList.remove('hidden');$('#workspace-choice').classList.add('hidden');$('#personal-setup').classList.add('hidden');$('#unlock-actions').classList.add('hidden');$('#lock-title').textContent=isDesktop()?'Opening Plutus Desktop':'Opening Plutus';$('#lock-copy').textContent='Opening the encrypted workspace stored on this device.';$('#lock-error').textContent=''; }
+function showFirstRun(){
+  $('#lock-title').textContent='How would you like to begin?';
+  $('#lock-copy').textContent='Create an empty private workspace for your finances, or explore Plutus with sample household data.';
+  $('#workspace-choice').classList.remove('hidden');
+  $('#lock-footnote').textContent='No account is required. Financial records remain encrypted on this device.';
+}
+async function finishFirstRun(initialState,message){
+  try{
+    await createVault(firstRunDeviceKey,initialState);ensureSchema();
+    activeUserId=(state.users.find(x=>x.role==='Owner')||state.users[0]).id;
+    $('#lock-screen').classList.add('hidden');$('#app').classList.remove('hidden');setView(state.settings.demo?'dashboard':'investments');notify(message);
+    armAutoLock();
+  }catch(error){$('#lock-error').textContent='Plutus could not create this encrypted workspace.';console.error(error);}
+}
 $('#nav').addEventListener('click',e=>{const item=e.target.closest('[data-view]');if(item)setView(item.dataset.view);});
 $('.side-bottom').addEventListener('click',e=>{const item=e.target.closest('[data-view]');if(item)setView(item.dataset.view);});
 $('#quick-add').addEventListener('click',()=>openModal(({expenses:'expense',family:'member',goals:'goal',investments:'investment'})[currentView]||'investment'));
 $('#account-switcher').addEventListener('click',openAccountSwitcher);
 $('#modal').addEventListener('click',e=>{if(e.target===$('#modal'))$('#modal').close();});
-async function startDemo(){
+async function startPlutus(){
   showLoading();
   try{
     if(!window.crypto?.subtle)throw new Error('Secure browser features are unavailable.');
-    const key=await deviceKey(),exists=!!localStorage.getItem(VAULT_KEY);
-    if(exists)await openVault(key);else await createVault(key);
+    let serializedVault=isDesktop()?await nativeInvoke('vault_load'):localStorage.getItem(VAULT_KEY);
+    if(isDesktop()&&!serializedVault&&localStorage.getItem(VAULT_KEY)){
+      await migrateBrowserVaultToDesktop(localStorage.getItem(VAULT_KEY));
+      serializedVault=await nativeInvoke('vault_load');
+    }
+    if(!serializedVault){firstRunDeviceKey=isDesktop()?null:await deviceKey();showFirstRun();return;}
+    try{await openVault(isDesktop()?null:await deviceKey(),serializedVault);}
+    catch(error){
+      if(!isDesktop()||!['OperationError','SyntaxError'].includes(error.name))throw error;
+      const previous=await nativeInvoke('vault_restore_previous');
+      if(!previous)throw error;
+      await openVault(null,previous);notify('Recovered the last healthy workspace revision');
+    }
     ensureSchema();
     activeUserId=(state.users.find(x=>x.role==='Owner')||state.users[0]).id;
     $('#lock-screen').classList.add('hidden');$('#app').classList.remove('hidden');setView('dashboard');
-    if(!exists)notify('Demo workspace ready');
-  }catch(error){$('#lock-error').textContent='Plutus could not open this demo workspace. Reset this site data and reload to start fresh.';console.error(error);}
+    armAutoLock();
+  }catch(error){$('#lock-error').textContent='Plutus could not open this encrypted workspace. Restore a backup or reset this device data to start fresh.';console.error(error);}
 }
 
-startDemo();
+$('#create-personal').addEventListener('click',()=>{$('#workspace-choice').classList.add('hidden');$('#personal-setup').classList.remove('hidden');$('#lock-title').textContent='Create your private workspace';$('#lock-copy').textContent='Start empty, then add holdings manually or import your portfolio.';$('#setup-name').focus();});
+$('#cancel-personal').addEventListener('click',()=>{$('#personal-setup').classList.add('hidden');showFirstRun();});
+$('#open-demo').addEventListener('click',()=>finishFirstRun(demoState(),'Demo workspace ready'));
+$('#restore-first-run').addEventListener('click',chooseBackupForRestore);
+$('#restore-locked').addEventListener('click',chooseBackupForRestore);
+$('#unlock-workspace').addEventListener('click',startPlutus);
+$('#personal-setup').addEventListener('submit',e=>{e.preventDefault();const name=$('#setup-name').value.trim(),familyName=$('#setup-household').value.trim();if(!name||!familyName)return;finishFirstRun(personalState({name,familyName,income:+$('#setup-income').value}),'Private workspace created');});
 
-window.addEventListener('beforeunload',()=>{sessionKey=null;sessionMasterBytes=null;});
+startPlutus();
+
+['pointerdown','keydown','touchstart'].forEach(event=>document.addEventListener(event,()=>{if(sessionKey)armAutoLock();},{passive:true}));
+window.addEventListener('beforeunload',()=>{clearTimeout(inactivityTimer);sessionKey=null;sessionMasterBytes=null;});

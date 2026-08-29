@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {calculateTotals,slabTax,taxCalculation,retirementProjection,decisionResult,parseCsv,canEditRole,canEditRecordForUser,formatFinancialResponse} = require('../finance-core.js');
+const {calculateTotals,slabTax,taxCalculation,retirementProjection,decisionResult,parseCsv,xirr,portfolioMetrics,canEditRole,canEditRecordForUser,formatFinancialResponse} = require('../finance-core.js');
 
 const closeTo = (actual, expected, tolerance = .01) => assert.ok(Math.abs(actual-expected)<=tolerance, `expected ${actual} to be within ${tolerance} of ${expected}`);
 const taxProfile = overrides => ({ageGroup:'Under 60',salary:0,otherIncome:0,basicDA:0,hraReceived:0,rentPaid:0,metro:false,homeLoanInterest:0,deduction80C:0,nps80CCD1B:0,healthSelf:0,healthParents:0,parentSenior:false,employerNps:0,otherDeductions:0,tds:0,...overrides});
@@ -113,6 +113,19 @@ test('CSV parser preserves quoted commas and escaped quotes', () => assert.deepE
 test('CSV parser ignores blank lines and supports a final newline', () => assert.deepEqual(parseCsv('a,b\r\n\r\n1,2\r\n'),[['a','b'],['1','2']]));
 
 test('CSV parser returns no rows for empty input', () => assert.deepEqual(parseCsv(''),[]));
+
+test('XIRR calculates a money-weighted annual return from dated cash flows', () => {
+  closeTo(xirr([{date:'2025-01-01',amount:-100000},{date:'2026-01-01',amount:110000}]),10,.05);
+});
+
+test('XIRR requires both invested and returned cash flows', () => {
+  assert.equal(xirr([{date:'2025-01-01',amount:-100},{date:'2026-01-01',amount:-50}]),null);
+});
+
+test('portfolio metrics calculate returns and concentration warnings', () => {
+  const result=portfolioMetrics([{name:'Index fund',type:'Mutual funds',institution:'Fund house',value:120,cost:100},{name:'Gold',type:'Gold',value:20,cost:20}],[],new Date('2026-01-01'));
+  closeTo(result.absoluteReturn,16.666,.01);assert.equal(result.gain,20);assert.ok(result.warnings.some(x=>/Mutual funds/.test(x)));
+});
 
 test('only editing roles can mutate records', () => {
   ['Owner','Partner','Member','Contributor'].forEach(role=>assert.equal(canEditRole(role),true));['View only','Financial adviser','Emergency access',undefined].forEach(role=>assert.equal(canEditRole(role),false));
