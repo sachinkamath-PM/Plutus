@@ -1,6 +1,6 @@
 {
   "name": "plutus-family-finance",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "scripts": {
     "desktop:assets": "node scripts/build-desktop-assets.mjs",

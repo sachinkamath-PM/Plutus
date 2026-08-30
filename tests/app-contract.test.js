@@ -20,7 +20,7 @@ test('demo data and finance core load before the application', () => {
 });
 
 test('asset cache versions match the current release', () => {
-  assert.match(html,/styles\.css\?v=12/);assert.match(html,/demo-state\.js\?v=2/);assert.match(html,/finance-core\.js\?v=1/);assert.match(html,/app\.js\?v=16/);
+  assert.match(html,/styles\.css\?v=12/);assert.match(html,/demo-state\.js\?v=3/);assert.match(html,/finance-core\.js\?v=1/);assert.match(html,/app\.js\?v=16/);
 });
 
 test('startup fallback keeps the product from rendering blank', () => {
@@ -44,7 +44,7 @@ test('desktop release versions stay in sync', () => {
   const packageJson=JSON.parse(read('package.json'));
   const tauri=JSON.parse(read('src-tauri/tauri.conf.json'));
   const cargo=read('src-tauri/Cargo.toml');
-  assert.equal(packageJson.version,'0.4.0');
+  assert.equal(packageJson.version,'0.4.1');
   assert.equal(tauri.version,packageJson.version);
   assert.match(cargo,new RegExp(`version = "${packageJson.version.replace(/\./g,'\\.')}`));
 });
@@ -96,6 +96,8 @@ test('personal workspaces start without seeded financial records', () => {
   assert.match(demoState,/createPersonalState\(uid, profile/);
   for(const collection of ['investments','expenses','goals','liabilities','reviewQueue'])assert.match(demoState,new RegExp(`state\\.${collection} = \\[\\]`));
   assert.match(demoState,/demo:false/);
+  assert.match(demoState,/state\.planner = \{ currentAge:0/);
+  assert.match(demoState,/state\.decisionDraft = \{ homePrice:0/);
 });
 
 test('an incomplete personal workspace does not claim a health score', () => {

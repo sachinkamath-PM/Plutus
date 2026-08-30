@@ -74,6 +74,8 @@ window.PlutusDemo = {
     state.decisions = [];
     state.chat = [];
     state.importBatches = [];
+    state.planner = { currentAge:0, retirementAge:60, monthlyNeed:0, inflation:6, returnRate:8, retirementReturn:6 };
+    state.decisionDraft = { homePrice:0, downPayment:0, monthlyRent:0, loanRate:0, tenureYears:0, prepayAmount:0, remainingYears:0, expectedReturn:0 };
     state.taxProfiles = {
       [memberId]: {
         assessmentYear:'2026-27', ageGroup:'Under 60', salary:income*12, otherIncome:0,
