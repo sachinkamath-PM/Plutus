@@ -2,7 +2,7 @@
 
 Plutus is a private, local-first family finance application for Indian households. It brings investments, liabilities, expenses, taxes, goals, retirement planning, and major financial decisions into one explainable browser or desktop workspace.
 
-This repository contains a self-contained product beta. It can start as an empty personal workspace or with realistic demo records, works without a backend or external API, and encrypts financial data before local persistence.
+This repository contains a self-contained product beta. The browser build can start as an empty personal workspace or an isolated demo. Plutus Desktop is local-account-only: it starts empty, supports multiple workspaces saved on the computer, works without a backend or external API, and encrypts financial data before local persistence.
 
 ## Who it is for
 
@@ -34,7 +34,7 @@ Plutus is a planning and education tool. It is not a bank, broker, tax-filing pr
 
 ### Review the household position
 
-1. On first use, create an empty private workspace or choose the isolated product demo.
+1. In the browser, create an empty private workspace or choose the isolated product demo. In Plutus Desktop, create a local account or open an existing workspace saved on the computer.
 2. Use **Overview** to review net worth, income, expenses, debt, and goal progress.
 3. Move between investments, expenses, taxes, goals, and planning from the sidebar.
 4. Use the profile switcher to see how role permissions affect the experience.
@@ -82,11 +82,12 @@ The assistant is deterministic and does not call a cloud model.
 ## Privacy and security model
 
 - Financial state is encrypted with AES-GCM before local persistence.
-- Desktop builds store the encrypted envelope transactionally in SQLite and retain ten encrypted recovery revisions.
-- Desktop vault keys are protected by macOS Keychain or Windows Credential Manager.
+- Desktop builds store each local account as a separate encrypted SQLite workspace and retain ten encrypted recovery revisions per workspace.
+- Every desktop workspace has its own key protected by macOS Keychain or Windows Credential Manager.
 - The browser build stores its encrypted envelope in `localStorage` and its non-exportable wrapping key separately in IndexedDB.
 - Desktop workspaces lock after 15 minutes of inactivity and support immediate manual locking.
 - The app makes no network request for financial records.
+- Demo mode is available only in the browser build. Desktop accounts contain no seeded financial or planning records.
 - Each browser profile has an independent demo workspace.
 - There is no login, PIN, recovery key, identity linking, or cross-device sync.
 - Resetting the demo removes both the encrypted vault and its local device key.
@@ -172,10 +173,14 @@ Before a public production launch, add a Content Security Policy, automated depl
 
 ## Desktop application
 
-Plutus now includes a Tauri desktop foundation that packages the same product for macOS and Windows from one codebase. Each operating system receives its own installer, while the interface, finance logic and data contracts remain shared.
+Plutus Desktop 0.4.1 packages the product for macOS and Windows from one codebase. The desktop application uses local accounts only: users can create a new encrypted workspace or continue any existing workspace saved on that computer. Switching accounts does not delete data, and deletion is a separate explicit action.
+
+- [Download for Windows x64](https://github.com/sachinkamath-PM/Plutus/releases/latest/download/Plutus-Desktop-Windows-x64.exe)
+- [Download for macOS Apple Silicon](https://github.com/sachinkamath-PM/Plutus/releases/latest/download/Plutus-Desktop-macOS-arm64.dmg)
+- [View the latest release](https://github.com/sachinkamath-PM/Plutus/releases/latest)
 
 See [DESKTOP.md](DESKTOP.md) for development, packaging, release and production-security requirements.
 
 ## Current status
 
-Plutus is a functional local product beta with deterministic finance logic, encrypted desktop persistence, portable backups, and reviewed imports. It still needs signed distribution, production update infrastructure, statement-specific import validation, and independent security/accessibility review. Do not keep the only copy of irreplaceable records in any unreleased build or use its output as unreviewed financial advice.
+Plutus is a functional local product beta with deterministic finance logic, encrypted multi-workspace desktop persistence, portable backups, reviewed imports, and published Windows/macOS installers. The installers are not yet code-signed or notarized, and the product still needs update infrastructure, statement-specific import validation, and independent security/accessibility review. Keep portable backups and do not use its output as unreviewed financial advice.

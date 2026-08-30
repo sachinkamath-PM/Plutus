@@ -2,6 +2,13 @@
 
 Plutus Desktop packages the existing Plutus interface as one Tauri application for macOS and Windows. Both installers are built from the same frontend and finance logic.
 
+## Current release
+
+Version 0.4.1 is available from the [latest GitHub release](https://github.com/sachinkamath-PM/Plutus/releases/latest):
+
+- [Windows x64 installer](https://github.com/sachinkamath-PM/Plutus/releases/latest/download/Plutus-Desktop-Windows-x64.exe)
+- [macOS Apple Silicon disk image](https://github.com/sachinkamath-PM/Plutus/releases/latest/download/Plutus-Desktop-macOS-arm64.dmg)
+
 ## Current foundation
 
 - Shared HTML, CSS, JavaScript and deterministic finance calculations.
@@ -10,16 +17,19 @@ Plutus Desktop packages the existing Plutus interface as one Tauri application f
 - Dedicated desktop asset directory generated from an explicit allow-list.
 - macOS and Windows bundle metadata.
 - Cross-platform release workflow.
-- First-run choice between an empty personal workspace and isolated demo data.
+- Local-account-only desktop onboarding with no demo option or seeded financial/planning records.
+- Multiple selectable workspaces saved on the computer, with separate switch and delete actions.
 - Reviewed CSV and Excel portfolio reconciliation with one-step undo.
 - Transaction metadata, folios, institutions, units, prices, and goal mappings.
 - Absolute return, XIRR, and concentration checks.
 - Portable passphrase-encrypted `.plutusvault` backup and restore.
-- Encrypted SQLite persistence with schema migrations and ten automatic recovery revisions.
-- Vault-key protection through macOS Keychain and Windows Credential Manager.
+- Encrypted SQLite persistence with a workspace directory, schema migrations and ten automatic recovery revisions per workspace.
+- A distinct vault key for every workspace, protected through macOS Keychain or Windows Credential Manager.
 - Native backup save/open dialogs, integrity checks, and a 15-minute session lock.
 
-The desktop stores only an AES-GCM encrypted vault envelope in SQLite. Decryption remains in the local WebView session, while the 256-bit key is retrieved from the operating-system credential store. The browser fallback retains its Web Crypto, IndexedDB, and localStorage model.
+The desktop stores AES-GCM encrypted workspace envelopes in SQLite. Decryption remains in the local WebView session, while each workspace's 256-bit key is retrieved from the operating-system credential store. Accounts and financial records are not synchronized to a server. The browser build retains its separate Web Crypto, IndexedDB and localStorage model, including its optional demo workspace.
+
+Existing single-vault desktop data is migrated into the local workspace directory automatically. Portable `.plutusvault` backups remain the supported way to move a workspace between devices.
 
 ## Prerequisites
 
