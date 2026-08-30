@@ -1,6 +1,6 @@
 [package]
 name = "plutus-desktop"
-version = "0.3.0"
+version = "0.3.1"
 description = "Private, local-first family finance"
 authors = ["BuildQuick"]
 edition = "2021"

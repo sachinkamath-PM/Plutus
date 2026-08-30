@@ -20,7 +20,7 @@ test('demo data and finance core load before the application', () => {
 });
 
 test('asset cache versions match the current release', () => {
-  assert.match(html,/styles\.css\?v=11/);assert.match(html,/demo-state\.js\?v=2/);assert.match(html,/finance-core\.js\?v=1/);assert.match(html,/app\.js\?v=14/);
+  assert.match(html,/styles\.css\?v=11/);assert.match(html,/demo-state\.js\?v=2/);assert.match(html,/finance-core\.js\?v=1/);assert.match(html,/app\.js\?v=15/);
 });
 
 test('startup fallback keeps the product from rendering blank', () => {
@@ -38,6 +38,15 @@ test('desktop packaging uses a restricted Tauri capability and bundled assets', 
   assert.deepEqual(capability.permissions,['core:default']);
   assert.match(tauri.app.security.csp,/object-src 'none'/);
   assert.equal(tauri.app.withGlobalTauri,true);
+});
+
+test('desktop release versions stay in sync', () => {
+  const packageJson=JSON.parse(read('package.json'));
+  const tauri=JSON.parse(read('src-tauri/tauri.conf.json'));
+  const cargo=read('src-tauri/Cargo.toml');
+  assert.equal(packageJson.version,'0.3.1');
+  assert.equal(tauri.version,packageJson.version);
+  assert.match(cargo,new RegExp(`version = "${packageJson.version.replace(/\./g,'\\.')}`));
 });
 
 test('CI prepares desktop assets before compiling the Tauri application', () => {
@@ -63,8 +72,16 @@ test('desktop vaults use SQLite persistence and operating-system key protection'
 });
 
 test('first run offers a personal workspace or an isolated demo', () => {
-  assert.match(html,/Create my private workspace/);assert.match(html,/Explore with demo data/);assert.doesNotMatch(html,/Sign in|Google sign-in/);assert.match(app,/startPlutus\(\)/);
+  assert.match(html,/Use Plutus with my own data/);assert.match(html,/Open demo workspace/);assert.doesNotMatch(html,/Sign in|Google sign-in/);assert.match(app,/startPlutus\(\)/);
   assert.doesNotMatch(app,/Google sign-in|data-save-login|showPinPrompt|showOwnerPrompt|showRecoveryCode/);
+});
+
+test('workspace choice stays clear and recoverable in the desktop app', () => {
+  assert.match(app,/Set up my private desktop workspace/);
+  assert.match(app,/Both choices stay on this device/);
+  assert.match(app,/Choose another workspace/);
+  assert.match(app,/setFirstRunBusy\(true,busyLabel\)/);
+  assert.match(app,/Windows Credential Manager is available/);
 });
 
 test('personal workspaces start without seeded financial records', () => {
@@ -108,7 +125,7 @@ test('modal labels are programmatically associated with their controls', () => {
 });
 
 test('demo reset removes the encrypted vault and non-exportable device key', () => {
-  const handler=app.match(/\[data-delete-vault\][\s\S]{0,400}/)?.[0]||'';assert.match(handler,/removeItem\(VAULT_KEY\)/);assert.match(handler,/deleteDeviceKey\(\)/);
+  const handler=app.match(/\[data-delete-vault\][\s\S]{0,800}/)?.[0]||'';assert.match(handler,/removeItem\(VAULT_KEY\)/);assert.match(handler,/deleteDeviceKey\(\)/);
 });
 
 test('obsolete passphrase wrappers are no longer accepted', () => {
@@ -121,7 +138,7 @@ test('financial records are encrypted before local persistence', () => {
 });
 
 test('privacy controls cover local access, backup and workspace reset', () => {
-  assert.match(app,/Owners control workspace settings/);assert.match(app,/Encrypted backup/);assert.match(app,/Reset workspace/);
+  assert.match(app,/Owners control workspace settings/);assert.match(app,/Encrypted backup/);assert.match(app,/Choose another workspace/);
 });
 
 test('manifest uses the current Plutus theme', () => {

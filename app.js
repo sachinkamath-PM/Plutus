@@ -401,7 +401,7 @@ function renderSecurity() {
   <section class="card owner-only"><div class="card-head"><div><h3>${demo?'Demo profiles':'Workspace access'}</h3><p class="card-sub">${demo?'Switch roles instantly while testing shared-family workflows':'People who can use this private workspace'}</p></div></div><div class="permission-note">Owners control workspace settings. Partners can manage household records. Contributors manage only their own data.</div><div class="account-list">${accounts}</div></section>
   <section class="card consent-card" style="margin-top:18px"><div class="card-head"><div><h3>Consent centre</h3><p class="card-sub">Review every institution connection and what it may access</p></div><button class="secondary" data-go="imports">Manage connections</button></div>${state.consents.length?state.consents.map(c=>`<div class="security-row"><div><h4>${esc(c.provider)}</h4><p>${esc(c.scope)} · Expires ${esc(c.expires)}</p></div><span class="tag">${esc(c.status)}</span></div>`).join(''):'<div class="permission-note">No active data-sharing consents. Account Aggregator and statement imports remain disconnected until you explicitly connect them.</div>'}</section>
   <section class="grid-2" style="margin-top:18px"><div class="card"><div class="card-head"><div><h3>Local data protection</h3><p class="card-sub">Controls active on this device</p></div></div><div class="security-list">${runtime}<div class="security-row"><div><h4>AES-GCM encryption</h4><p>Financial records are stored as one encrypted local workspace.</p></div><span class="tag">Active</span></div>${isDesktop()?'<div class="security-row"><div><h4>Operating-system key protection</h4><p>The vault key is held by Keychain on macOS or Credential Manager on Windows.</p></div><span class="tag">Active</span></div><div class="security-row"><div><h4>SQLite integrity</h4><p>The local database is checked when this screen opens.</p></div><span id="integrity-status" class="tag">Checking</span></div>':''}<div class="security-row"><div><h4>Network access</h4><p>Financial records remain in ${isDesktop()?'this desktop application':'this browser'}.</p></div><span class="tag">Local</span></div><div class="security-row"><div><h4>Last saved</h4><p>${lastVaultUpdatedAt?new Date(lastVaultUpdatedAt).toLocaleString():'Not available'}</p></div></div></div></div>
-  <div class="card"><div class="card-head"><div><h3>${demo?'Demo controls':'Workspace controls'}</h3><p class="card-sub">Manage this device's encrypted workspace</p></div></div><div class="security-list"><div class="security-row"><div><h4>Lock now</h4><p>Clear decrypted data from this session immediately.</p></div><button class="secondary" data-lock-vault>Lock</button></div>${demo?'<div class="security-row"><div><h4>Switch profile</h4><p>Explore another available demo role.</p></div><button class="secondary" data-switch-user>Switch</button></div>':''}${isOwner()?`<div class="security-row"><div><h4>Reset workspace</h4><p>Delete this device's Plutus workspace and start fresh.</p></div><button class="danger" data-delete-vault>Reset</button></div>`:''}</div></div></section>
+  <div class="card"><div class="card-head"><div><h3>${demo?'Demo controls':'Workspace controls'}</h3><p class="card-sub">Manage this device's encrypted workspace</p></div></div><div class="security-list"><div class="security-row"><div><h4>Workspace mode</h4><p>${demo?'Sample household data for exploring Plutus.':'Your private financial workspace on this device.'}</p></div><span class="tag">${demo?'Demo':'Private'}</span></div><div class="security-row"><div><h4>Lock now</h4><p>Clear decrypted data from this session immediately.</p></div><button class="secondary" data-lock-vault>Lock</button></div>${demo?'<div class="security-row"><div><h4>Switch profile</h4><p>Explore another available demo role.</p></div><button class="secondary" data-switch-user>Switch</button></div>':''}${isOwner()?`<div class="security-row"><div><h4>Choose another workspace</h4><p>${demo?'Leave the sample data and return to the workspace chooser.':'Back up your data first, then return to the workspace chooser.'}</p></div><button class="danger" data-delete-vault>Choose</button></div>`:''}</div></div></section>
   <section class="card" style="margin-top:18px"><div class="card-head"><div><h3>Encrypted backup</h3><p class="card-sub">Create a portable backup that can be restored on another device</p></div><div class="row"><button class="secondary" data-restore-vault>Restore backup</button><button class="primary" data-export-vault>Create backup</button></div></div><div class="permission-note">Backups are encrypted with a separate passphrase. Last backup: ${state.settings.lastBackupAt?new Date(state.settings.lastBackupAt).toLocaleString():'Never'}.</div></section>`;
   if(isDesktop())nativeInvoke('vault_integrity').then(result=>{$('#integrity-status').textContent=result==='ok'?'Healthy':'Needs attention';}).catch(()=>{$('#integrity-status').textContent='Check failed';});
 }
@@ -498,7 +498,11 @@ document.addEventListener('click', async e => {
   const assistantMode=e.target.closest('[data-assistant-mode]'); if(assistantMode){state.settings.assistantMode=assistantMode.dataset.assistantMode;await encryptState();return renderAssistant();}
   if(e.target.closest('[data-switch-user]')) openAccountSwitcher();
   if(e.target.closest('[data-lock-vault]'))return lockWorkspace();
-  if(e.target.closest('[data-delete-vault]')&&confirm('Delete this device\'s Plutus workspace and start fresh?')) { if(isDesktop())await nativeInvoke('vault_delete');localStorage.removeItem(VAULT_KEY);localStorage.removeItem(LEGACY_DEVICE_KEY);await deleteDeviceKey();location.reload(); }
+  if(e.target.closest('[data-delete-vault]')) {
+    const demo=state.settings.demo!==false;
+    const warning=demo?'Leave the demo workspace and return to the workspace chooser?':'Return to the workspace chooser? This permanently deletes this device\'s private workspace. Create an encrypted backup first if you need these records.';
+    if(confirm(warning)) { if(isDesktop())await nativeInvoke('vault_delete');localStorage.removeItem(VAULT_KEY);localStorage.removeItem(LEGACY_DEVICE_KEY);await deleteDeviceKey();location.reload(); }
+  }
 });
 document.addEventListener('input', async e=>{
   if(e.target.dataset.plan) { state.planner[e.target.dataset.plan]=+e.target.value; await encryptState(); renderPlanner(); }
@@ -626,18 +630,28 @@ async function restorePortableBackup(){
 }
 function showLoading(){ $('#app').classList.add('hidden');$('#lock-screen').classList.remove('hidden');$('#workspace-choice').classList.add('hidden');$('#personal-setup').classList.add('hidden');$('#unlock-actions').classList.add('hidden');$('#lock-title').textContent=isDesktop()?'Opening Plutus Desktop':'Opening Plutus';$('#lock-copy').textContent='Opening the encrypted workspace stored on this device.';$('#lock-error').textContent=''; }
 function showFirstRun(){
-  $('#lock-title').textContent='How would you like to begin?';
-  $('#lock-copy').textContent='Create an empty private workspace for your finances, or explore Plutus with sample household data.';
+  $('#lock-title').textContent='Choose a workspace';
+  $('#lock-copy').textContent=isDesktop()?'Plutus Desktop can use your own financial data or open a separate sample workspace.':'Use your own financial data or open a separate sample workspace.';
+  $('#create-personal').textContent=isDesktop()?'Set up my private desktop workspace':'Use Plutus with my own data';
+  $('#open-demo').textContent='Open demo workspace';
   $('#workspace-choice').classList.remove('hidden');
-  $('#lock-footnote').textContent='No account is required. Financial records remain encrypted on this device.';
+  $('#lock-footnote').textContent='No account is required. Both choices stay on this device, and you can choose again from Privacy & data.';
+}
+function setFirstRunBusy(busy,label='Opening workspace…'){
+  $$('#workspace-choice button, #personal-setup button').forEach(button=>button.disabled=busy);
+  $('#workspace-choice').setAttribute('aria-busy',String(busy));
+  if(busy)$('#lock-error').textContent=label;
+  else if($('#lock-error').textContent===label)$('#lock-error').textContent='';
 }
 async function finishFirstRun(initialState,message){
+  const busyLabel=initialState.settings.demo?'Opening demo workspace…':'Creating private workspace…';
+  setFirstRunBusy(true,busyLabel);
   try{
     await createVault(firstRunDeviceKey,initialState);ensureSchema();
     activeUserId=(state.users.find(x=>x.role==='Owner')||state.users[0]).id;
     $('#lock-screen').classList.add('hidden');$('#app').classList.remove('hidden');setView(state.settings.demo?'dashboard':'investments');notify(message);
     armAutoLock();
-  }catch(error){$('#lock-error').textContent='Plutus could not create this encrypted workspace.';console.error(error);}
+  }catch(error){setFirstRunBusy(false,busyLabel);$('#lock-error').textContent=isDesktop()?'Plutus Desktop could not create this local workspace. Check that Windows Credential Manager is available, then try again.':'Plutus could not create this encrypted workspace. Please try again.';console.error(error);}
 }
 $('#nav').addEventListener('click',e=>{const item=e.target.closest('[data-view]');if(item)setView(item.dataset.view);});
 $('.side-bottom').addEventListener('click',e=>{const item=e.target.closest('[data-view]');if(item)setView(item.dataset.view);});
