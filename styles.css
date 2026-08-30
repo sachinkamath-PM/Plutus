@@ -152,6 +152,13 @@ input[type="range"] { padding:0; accent-color:var(--forest-2); }
 .reset-link:hover { text-decoration:underline; }
 .fine-print { color:#8a938e; font-size:10px; line-height:1.5; margin:16px 0 0; }
 .workspace-choice { display:grid; gap:10px; margin-top:24px; }
+.existing-workspaces { display:grid; gap:9px; margin-bottom:4px; }
+.workspace-account { width:100%; display:flex; align-items:center; gap:12px; text-align:left; padding:13px; border:1px solid #d5d7d1; border-radius:11px; background:white; color:var(--ink); }
+.workspace-account:hover, .workspace-account:focus-visible { border-color:var(--forest-2); box-shadow:0 0 0 3px rgba(0,113,227,.1); outline:0; }
+.workspace-account-mark { width:36px; height:36px; flex:0 0 auto; border-radius:10px; display:grid; place-items:center; background:var(--mint); color:var(--forest-2); font-weight:800; }
+.workspace-account-copy { min-width:0; display:grid; gap:3px; }
+.workspace-account-copy strong, .workspace-account-copy small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.workspace-account-copy small { color:var(--muted); font-size:10px; }
 .lock-actions { display:flex; justify-content:flex-end; gap:9px; margin-top:8px; }
 .lock-card .field { text-align:left; }
 .error { min-height:16px; color:#b44232; font-size:11px; }
