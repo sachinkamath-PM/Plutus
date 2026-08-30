@@ -40,6 +40,16 @@ test('desktop packaging uses a restricted Tauri capability and bundled assets', 
   assert.equal(tauri.app.withGlobalTauri,true);
 });
 
+test('CI prepares desktop assets before compiling the Tauri application', () => {
+  for(const workflow of ['.github/workflows/checks.yml','.github/workflows/desktop-build.yml']){
+    const source=read(workflow);
+    const assets=source.indexOf('pnpm desktop:assets');
+    const cargo=source.indexOf('cargo test --manifest-path src-tauri/Cargo.toml');
+    assert.ok(assets>=0,`${workflow} must prepare the desktop asset directory`);
+    assert.ok(assets<cargo,`${workflow} must prepare desktop assets before cargo test`);
+  }
+});
+
 test('desktop vaults use SQLite persistence and operating-system key protection', () => {
   const rust=read('src-tauri/src/lib.rs');
   assert.match(rust,/plutus-vault\.sqlite3/);

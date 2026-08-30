@@ -43,6 +43,7 @@ jobs:
           workspaces: src-tauri
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+      - run: pnpm desktop:assets
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - run: pnpm desktop:icons
       - run: pnpm desktop:build
